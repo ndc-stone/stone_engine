@@ -812,6 +812,10 @@ open class STLabel: STTiledView {
     // MARK: - Draw
     //--------------------------------------------------------------//
     
+    /// How wide an outline is stroked round a glyph set in bold, against the
+    /// size it is set at
+    static let boldStrokeScale: CGFloat = 0.04
+
     struct DrawBucket {
         let fontId: Int
 
@@ -827,6 +831,15 @@ open class STLabel: STTiledView {
         let isClockwise: Bool
         let needsToFlip: Bool
         let isSelected: Bool
+
+        /// The style the glyphs are painted in, where it is not the text's:
+        /// its number, which tells one bucket from another, the colour they
+        /// are filled with, and how wide an outline is stroked round them as
+        /// well to set them in bold
+        let styleId: Int
+        let color: CGColor?
+        let boldWidth: CGFloat
+
         let ctFont: CTFont
         var glyphs: [CGGlyph]
         var positions: [CGPoint]
@@ -848,6 +861,9 @@ open class STLabel: STTiledView {
     
     var drawBuckets = [DrawBucket]()
     var drawRuns = [STRun]()
+
+    /// What is drawn beside and under the glyphs, worked out with the buckets
+    var drawDecorations = STDecorations.empty
     
     private func runFrameWithLineGap(at index: Int) -> CGRect {
         // For line 0
@@ -956,12 +972,19 @@ open class STLabel: STTiledView {
         
         // Create draw buckets
         var drawBuckets = [DrawBucket]()
+
+        // The styles that paint the glyphs differently from the text. A style
+        // that only draws beside them leaves them in the text's bucket
+        let paintStyleIds = context.styles.enumerated().map { id, style in
+            style.color == nil && style.isBold != true ? 0 : id
+        }
         for (index, run) in context.runs.enumerated() {
             // Check visibility
             guard !run.isHidden else { continue }
             let isClockwise = context.isClockwise(run: run)
             let needsToFlip = context.fontManager.needsToFlip(fontId: run.fontId)
             let isSelected = range.range.contains(index)
+            let styleId = run.styleId < paintStyleIds.count ? paintStyleIds[run.styleId] : 0
             
             // Find bucket
             let bucketIndex: Int
@@ -971,7 +994,8 @@ open class STLabel: STTiledView {
                 $0.fontScaleInt == fontScaleInt &&
                 $0.isClockwise == isClockwise && 
                 $0.needsToFlip == needsToFlip &&
-                $0.isSelected == isSelected
+                $0.isSelected == isSelected &&
+                $0.styleId == styleId
             }) {
                 bucketIndex = index
             }
@@ -989,7 +1013,11 @@ open class STLabel: STTiledView {
                     fontScaleInt: fontScaleInt,
                     isClockwise: isClockwise, 
                     needsToFlip: needsToFlip, 
-                    isSelected: isSelected, 
+                    isSelected: isSelected,
+                    styleId: styleId,
+                    color: context.styles[styleId].color?.cgColor,
+                    boldWidth: context.styles[styleId].isBold == true && !needsToFlip
+                        ? context.adjustFontSize * run.fontScale * Self.boldStrokeScale : 0,
                     ctFont: ctFont, 
                     glyphs: [], 
                     positions: [], 
@@ -1030,6 +1058,7 @@ open class STLabel: STTiledView {
         
         // Set draw buckets
         self.drawBuckets = drawBuckets
+        drawDecorations = STDecorations(context: context)
         
         // Set current runs for drawing
         drawRuns = context.runs
@@ -1165,7 +1194,8 @@ open class STLabel: STTiledView {
             // A glyph drawn from a color bitmap has no outline to stroke
             guard !bucket.needsToFlip else { continue }
             
-            // Draw glyphs
+            // Draw glyphs, the outline of a bold one reaching as much further
+            cgContext.setLineWidth(context.borderWidth * 2 + bucket.boldWidth)
             drawGlyphs(bucket: bucket, drawRect: drawRect, cgContext: cgContext, time: time)
         }
         
@@ -1192,11 +1222,21 @@ open class STLabel: STTiledView {
         
         // Draw buckets
         for bucket in drawBuckets {
-            // Set text color
-            cgContext.setFillColor(bucket.isSelected ? context.selectedTextColor.cgColor : context.textColor.cgColor)
+            // Set text color, and an outline of the same colour for bold
+            let color = bucket.isSelected ? context.selectedTextColor.cgColor : (bucket.color ?? context.textColor.cgColor)
+            cgContext.setFillColor(color)
+            if bucket.boldWidth > 0 {
+                cgContext.setTextDrawingMode(.fillStroke)
+                cgContext.setStrokeColor(color)
+                cgContext.setLineWidth(bucket.boldWidth)
+                cgContext.setLineJoin(.round)
+            }
             
             // Draw glyphs
             drawGlyphs(bucket: bucket, drawRect: drawRect, cgContext: cgContext, time: time)
+            if bucket.boldWidth > 0 {
+                cgContext.setTextDrawingMode(.fill)
+            }
         }
     }
     
@@ -1214,10 +1254,23 @@ open class STLabel: STTiledView {
     }
     
     open override func draw(_ dirtyRect: CGRect) {
+        // What is drawn beside the glyphs comes out with them, and may reach
+        // past the frames of their runs
+        let time = CACurrentMediaTime()
+        let decorationRect = dirtyRect.insetBy(dx: -context.fontSize, dy: -context.fontSize)
+        let isShown: (Int) -> Bool = { [context] in context.revealProgress(ofCharacter: $0, at: time) > 0 }
+        let cgContext = drawDecorations.isEmpty ? nil : UIGraphicsGetCurrentContext()
+
         // Draw
+        if let cgContext = cgContext {
+            drawDecorations.drawBackgrounds(in: cgContext, dirtyRect: decorationRect, isShown: isShown)
+        }
         drawSelectedArea(dirtyRect)
         drawMarkedArea(dirtyRect)
         drawGlyphs(dirtyRect)
+        if let cgContext = cgContext {
+            drawDecorations.drawForegrounds(in: cgContext, dirtyRect: decorationRect, isShown: isShown)
+        }
         
         // For test
         //drawFrames(dirtyRect)

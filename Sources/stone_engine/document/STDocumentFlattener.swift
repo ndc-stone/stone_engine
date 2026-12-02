@@ -136,7 +136,7 @@ enum STDocumentFlattener {
             for inline in inlines {
                 switch inline {
                 case .text(let text):
-                    append(Array(text), fontScale: 1, styleId: styleId(of: style), linkId: linkId)
+                    append(Array(text), fontScale: style.effectiveFontScale, styleId: styleId(of: style), linkId: linkId)
 
                 case .span(let spanStyle, let children):
                     append(children, style: style.applying(spanStyle), linkId: linkId)
@@ -147,7 +147,10 @@ enum STDocumentFlattener {
                     append(children, style: style, linkId: id)
 
                 case .ruby(let base, let reading):
-                    appendRuby(base: Array(base), reading: Array(reading), styleId: styleId(of: style), linkId: linkId)
+                    appendRuby(
+                        base: Array(base), reading: Array(reading),
+                        fontScale: style.effectiveFontScale, styleId: styleId(of: style), linkId: linkId
+                    )
 
                 case .lineBreak:
                     append(["\n"], fontScale: 1, styleId: styleId(of: style), linkId: linkId)
@@ -160,10 +163,10 @@ enum STDocumentFlattener {
         /// A reading left empty is a word with nothing set over it, and a
         /// word or a reading that runs over a line break is no pair: a
         /// reading sits on one line with its word
-        private mutating func appendRuby(base: [Character], reading: [Character], styleId: Int, linkId: Int) {
+        private mutating func appendRuby(base: [Character], reading: [Character], fontScale: CGFloat, styleId: Int, linkId: Int) {
             // The word
             let baseStart = chars.count
-            append(base, fontScale: 1, styleId: styleId, linkId: linkId)
+            append(base, fontScale: fontScale, styleId: styleId, linkId: linkId)
 
             // A word with nothing set over it
             guard !base.isEmpty, !reading.isEmpty,
@@ -172,7 +175,7 @@ enum STDocumentFlattener {
 
             // The reading
             let readingStart = chars.count
-            append(reading, fontScale: readingFontScale, styleId: styleId, linkId: linkId)
+            append(reading, fontScale: readingFontScale * fontScale, styleId: styleId, linkId: linkId)
 
             // And that the two belong together
             rubies.append(.init(baseRange: baseStart ..< readingStart, readingRange: readingStart ..< chars.count))
@@ -195,7 +198,7 @@ enum STDocumentFlattener {
             return STFlatText(
                 text: String(chars),
                 charCount: chars.count,
-                fontScales: rubies.isEmpty ? [] : fontScales,
+                fontScales: fontScales.contains { $0 != 1 } ? fontScales : [],
                 rubies: rubies,
                 styles: styles,
                 styleIds: isStyled ? styleIds : [],

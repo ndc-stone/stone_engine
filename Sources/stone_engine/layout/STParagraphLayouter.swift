@@ -126,8 +126,48 @@ final class STParagraphLayouter {
     /// page it is half of the glyph's own width, down it half of the em box,
     /// which every glyph down a column is sent on by
     private func halfEm(of run: STRun) -> CGFloat {
-        isVertical ? context.adjustFontSize * 0.5 : run.advance.width * 0.5
+        isVertical ? context.adjustFontSize * run.fontScale * 0.5 : run.advance.width * 0.5
     }
+
+    /// Where a run sits across the line, against where the text around it
+    /// sits.
+    ///
+    /// Going across, the distance its baseline is raised or lowered: a
+    /// superscript goes up and a subscript down, and anything else stays on
+    /// the line's baseline, however small it is set. Going down, the distance
+    /// from the left of the line's em box to the left of its own, which is
+    /// smaller where the run is set smaller: it is centred in the line, a
+    /// superscript is put to the right, where the readings go, and a
+    /// subscript to the left
+    private func crossLineOffset(of run: STRun) -> CGFloat {
+        // Nothing to move
+        let verticalPosition = run.styleId == 0
+            ? STVerticalPosition.normal
+            : context.styles[run.styleId].verticalPosition ?? .normal
+        guard run.fontScale != 1 || verticalPosition != .normal else { return 0 }
+
+        let fontSize = context.adjustFontSize
+        if isVertical {
+            let room = fontSize - fontSize * run.fontScale
+            switch verticalPosition {
+            case .normal: return room * 0.5
+            case .superscript: return room
+            case .subscript: return 0
+            }
+        }
+        else {
+            switch verticalPosition {
+            case .normal: return 0
+            case .superscript: return -fontSize * Self.superscriptRise
+            case .subscript: return fontSize * Self.subscriptDrop
+            }
+        }
+    }
+
+    /// How far a superscript is raised, and a subscript lowered, going
+    /// across, against the size of the text
+    static let superscriptRise: CGFloat = 0.35
+    static let subscriptDrop: CGFloat = 0.15
 
     //--------------------------------------------------------------//
     // MARK: - Line
@@ -271,7 +311,7 @@ final class STParagraphLayouter {
                 let inkTop = emTop + (context.adjustFontSize - boundingRect.height) * 0.5
                 currentRun.position = .init(
                     x: posX,
-                    y: inkTop + boundingRect.height + boundingRect.maxY)
+                    y: inkTop + boundingRect.height + boundingRect.maxY + crossLineOffset(of: currentRun))
                 currentRun.frame = .init(
                     x: x,
                     y: emTop,
@@ -279,7 +319,11 @@ final class STParagraphLayouter {
                     height: context.adjustFontSize)
             }
             else {
-                currentRun.position = .init(x: posX, y: y)
+                // On the baseline, raised or lowered where it is a superscript
+                // or a subscript. The frame stays the line's, whatever size
+                // the glyph is set at, so that what is drawn along the line
+                // and what is picked from it lines up with the rest
+                currentRun.position = .init(x: posX, y: y + crossLineOffset(of: currentRun))
                 currentRun.frame = .init(
                     x: x,
                     y: y - context.fontManager.ascent(fontId: currentRun.fontId, size: context.adjustFontSize),
@@ -326,8 +370,9 @@ final class STParagraphLayouter {
                 height = context.fontSize
             }
 
+            let fontSize = context.adjustFontSize * currentRun.fontScale
             currentRun.position = .init(
-                x: x + context.fontManager.descent(fontId: currentRun.fontId, size: context.adjustFontSize),
+                x: x + crossLineOffset(of: currentRun) + context.fontManager.descent(fontId: currentRun.fontId, size: fontSize),
                 y: posY)
             currentRun.frame = .init(
                 x: x,
@@ -340,7 +385,9 @@ final class STParagraphLayouter {
             // Cache frequently accessed values
             let punctuation = currentRun.punctuation
             let fontId = currentRun.fontId
-            let adjustFontSize = context.adjustFontSize
+            // The size the run is set at, which is the text's unless the
+            // run was set smaller
+            let adjustFontSize = context.adjustFontSize * currentRun.fontScale
 
             // Decide position y and frame height
             var posY = y + adjustFontSize - context.fontManager.descent(fontId: fontId, size: adjustFontSize)
@@ -409,18 +456,21 @@ final class STParagraphLayouter {
                 //  position.y - boundingRect.maxY], hence the y below.
                 let boundingRect = currentRun.boundingRect
                 currentRun.position = .init(
-                    x: x + (adjustFontSize - currentRun.advance.width) * 0.5,
+                    x: x + (context.adjustFontSize - currentRun.advance.width) * 0.5,
                     y: y + (adjustFontSize + boundingRect.height) * 0.5 + boundingRect.maxY)
             }
             else {
                 currentRun.position = .init(
-                    x: x,
+                    x: x + crossLineOffset(of: currentRun),
                     y: posY)
             }
+
+            // The frame is as wide as the line's em box, whatever size the
+            // glyph is set at - see layoutRunLrTb()
             currentRun.frame = .init(
                 x: x,
                 y: y,
-                width: currentRun.advance.width,
+                width: currentRun.fontScale == 1 ? currentRun.advance.width : context.adjustFontSize,
                 height: height)
         }
 
@@ -523,7 +573,7 @@ final class STParagraphLayouter {
             // Check with run advance. Down a column a glyph is sent on by its
             // em box rather than by its advance
             else {
-                let nextLength = isVertical ? context.adjustFontSize : nextRun.advance.width
+                let nextLength = isVertical ? context.adjustFontSize * nextRun.fontScale : nextRun.advance.width
                 if inline + nextLength > room.end {
                     // Go next line
                     goNextLine()

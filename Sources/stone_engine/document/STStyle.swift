@@ -30,13 +30,19 @@ public typealias STColor = NSColor
 /// grid it is set on.
 ///
 /// The text is taken apart into runs with these, and the runs know which
-/// they were given. They are not yet drawn differently from the text around
-/// them
+/// they were given. A size, and a place above or below the line, are taken
+/// into the layout; the rest is drawn over the layout and leaves it as it is
 public struct STStyle: Hashable {
     /// The colour of the glyphs
     public var color: STColor?
 
-    /// Whether the text is set in the bold of its font
+    /// Whether the text is set in bold.
+    ///
+    /// Drawn heavier by stroking the outline of the glyph as well as filling
+    /// it, rather than from a bold face of the font: a face of its own would
+    /// have glyphs of its own, measured differently, and the characters set in
+    /// it would come off the grid the rest are set on. A glyph drawn from a
+    /// colour bitmap, an emoji, is drawn as it is
     public var isBold: Bool?
 
     /// How large the text is set, against the size of the text around it.
@@ -99,6 +105,27 @@ public struct STStyle: Hashable {
 }
 
 extension STStyle {
+    /// How much smaller a superscript or a subscript is set than the text it
+    /// stands in
+    public static let scriptFontScale: CGFloat = 0.7
+
+    /// How large the text is set in the end, against the size of the text
+    /// around it: the size it was given, held to at most one, and made
+    /// smaller again where it is a superscript or a subscript
+    public var effectiveFontScale: CGFloat {
+        var scale = min(max(fontScale ?? 1, 0.1), 1)
+        switch verticalPosition ?? .normal {
+        case .normal: break
+        case .superscript, .subscript: scale *= Self.scriptFontScale
+        }
+        return scale
+    }
+
+    /// Whether anything is drawn beside or under the glyphs
+    var hasDecoration: Bool {
+        backgroundColor != nil || lineDecoration != nil || emphasisMark != nil
+    }
+
     /// Bold
     public static let bold = STStyle(isBold: true)
 
