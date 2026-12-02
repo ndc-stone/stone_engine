@@ -559,6 +559,10 @@ public struct STRunFlags: OptionSet {
     /// over, or the line is taken for longer than it is drawn and the text
     /// comes out off centre.
     public static let rubyText = STRunFlags(rawValue: 1 << 5)
+
+    /// The run is an image or a view set among the characters — see
+    /// `STAttachment`. It has no glyph, and is as long as the attachment is
+    public static let attachment = STRunFlags(rawValue: 1 << 6)
 }
 
 // Deliberately holds no Character. Keeping every field trivial lets the runs

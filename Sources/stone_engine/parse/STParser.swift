@@ -457,6 +457,20 @@ public class STParser {
         // Resolve glyphs and metrics
         resolveGlyphMetrics()
 
+        // An attachment has no glyph, and is as large as it was asked to be,
+        // made smaller with the text where the text has been
+        var isAttachmentChar = [Bool]()
+        if !flat.attachments.isEmpty {
+            isAttachmentChar = [Bool](repeating: false, count: charCount)
+            let scale = context.fontSize > 0 ? context.adjustFontSize / context.fontSize : 1
+            for (index, attachment) in flat.attachments where index < charCount {
+                isAttachmentChar[index] = true
+                charGlyphs[index] = 0
+                charAdvances[index] = CGSize(width: attachment.size.width * scale, height: attachment.size.height * scale)
+                charBoundingRects[index] = .zero
+            }
+        }
+
         // Tokenize
         if context.punctuationMode == .stone {
             tokenizeStone()
@@ -504,6 +518,7 @@ public class STParser {
                     if STKinsoku.hangingCharSet.contains(scalar) { flags.insert(.hanging) }
                 }
                 if isRubyTextChar[index] { flags.insert(.rubyText) }
+                if !isAttachmentChar.isEmpty && isAttachmentChar[index] { flags.insert(.attachment) }
 
                 runs.append(STRun(
                     tokenId: tokenId,
@@ -535,6 +550,7 @@ public class STParser {
         context.rubies = rubies
         context.styles = flat.styles
         context.links = flat.links.map { STLinkRange(runIdRange: $0.charRange, link: $0.link) }
+        context.attachments = flat.attachments.map { STAttachmentRun(runId: $0.charIndex, attachment: $0.attachment) }
         context.lineCount = 0
         context.lineBoxes = []
 

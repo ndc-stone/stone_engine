@@ -42,6 +42,10 @@ open class STContext {
     /// The links in the text, in order. Empty for a text with none
     public internal(set) var links = [STLinkRange]()
 
+    /// The images and views set among the characters, in order. Empty for a
+    /// text with none
+    public internal(set) var attachments = [STAttachmentRun]()
+
     /// The style a link is set in.
     ///
     /// Laid over the style of the text the link stands in, and under the
@@ -215,7 +219,15 @@ open class STContext {
     
     public func advance(token: STToken) -> CGFloat {
         // Calc with runs
-        return token.runIdRange.map({ runs[$0] }).reduce(0) { $0 + $1.advance.width }
+        // Calc with runs. An attachment going down is as long along the line
+        // as it is high
+        let isVertical = direction == .tbRl
+        var advance: CGFloat = 0
+        for runId in token.runIdRange {
+            let run = runs[runId]
+            advance += isVertical && run.flags.contains(.attachment) ? run.advance.height : run.advance.width
+        }
+        return advance
     }
     
     //--------------------------------------------------------------//
@@ -717,8 +729,9 @@ open class STContext {
     }
     
     public func isTateChuYoko(run: STRun) -> Bool {
-        // Check flag
+        // Check flag. An attachment is set upright as it is
         guard isAllowedTateChuYoko && !isFixedWidth else { return false }
+        guard !run.flags.contains(.attachment) else { return false }
         
         // Check script
         guard !fontManager.script(fontId: run.fontId).notNeedsToClockwiseInTbRl else { return false }
@@ -740,8 +753,9 @@ open class STContext {
     //--------------------------------------------------------------//
     
     public func isClockwise(run: STRun) -> Bool {
-        // Check direction
+        // Check direction. An attachment is set upright as it is
         guard direction == .tbRl else { return false }
+        guard !run.flags.contains(.attachment) else { return false }
 
         // The General Punctuation is set in the Japanese font, and on its side
         // (see STFontManager.isPunctuationSetInJapaneseFont)

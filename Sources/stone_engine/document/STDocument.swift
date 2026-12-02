@@ -119,6 +119,9 @@ public indirect enum STInline: Hashable {
     /// The end of a line, without the end of the paragraph
     case lineBreak
 
+    /// An image or a view, set among the characters as one of them
+    case attachment(STAttachment)
+
     /// The text, as it is read
     public var plainText: String {
         switch self {
@@ -126,6 +129,7 @@ public indirect enum STInline: Hashable {
         case .span(_, let inlines), .link(_, let inlines): return inlines.map(\.plainText).joined()
         case .ruby(let base, _): return base
         case .lineBreak: return "\n"
+        case .attachment: return String(STAttachment.character)
         }
     }
 }

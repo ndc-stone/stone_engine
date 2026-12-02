@@ -68,6 +68,54 @@ open class STLabel: STTiledView {
     private var textParserCache = STTextParserCache()
 
     //--------------------------------------------------------------//
+    // MARK: - Attachment
+    //--------------------------------------------------------------//
+
+    /// The view an attachment of a view is shown with — see `STAttachment`.
+    ///
+    /// Asked once for each value an attachment was given, and the view is
+    /// kept for as long as an attachment with that value is in the text: it
+    /// is moved where the text moves it, and taken out once the text no
+    /// longer has it. The value is what tells one view from another, so two
+    /// attachments in one text want two values. A view is shown whole as soon
+    /// as the text is, rather than coming out with its character
+    open var attachmentViewProvider: ((STAttachment) -> UIView?)? {
+        didSet {
+            // Ask again for every view
+            for view in attachmentViews.values { view.removeFromSuperview() }
+            attachmentViews = [:]
+            setNeedsLayout()
+        }
+    }
+
+    /// The views being shown, by the value they were asked for with
+    private var attachmentViews = [AnyHashable: UIView]()
+
+    /// Puts each view where its attachment was set, and takes away those no
+    /// longer in the text or no longer shown
+    private func updateAttachmentViews() {
+        // Nothing to show, and nothing shown
+        guard !context.attachments.isEmpty || !attachmentViews.isEmpty else { return }
+
+        var shownIds = Set<AnyHashable>()
+        if let provider = attachmentViewProvider {
+            for (attachmentRun, rect) in context.shownAttachments() {
+                guard case .view(let id) = attachmentRun.attachment.content, !shownIds.contains(id) else { continue }
+                guard let view = attachmentViews[id] ?? provider(attachmentRun.attachment) else { continue }
+                attachmentViews[id] = view
+                if view.superview !== self { addSubview(view) }
+                view.frame = rect
+                shownIds.insert(id)
+            }
+        }
+
+        for (id, view) in attachmentViews where !shownIds.contains(id) {
+            view.removeFromSuperview()
+            attachmentViews[id] = nil
+        }
+    }
+
+    //--------------------------------------------------------------//
     // MARK: - Link
     //--------------------------------------------------------------//
 
@@ -818,8 +866,10 @@ open class STLabel: STTiledView {
         // Invoke super
         super.layoutSubviews()
         
-        // Parse and layout
+        // Parse and layout, and put the views set in the text where it was
+        // set them
         parseAndLayout()
+        updateAttachmentViews()
         
         // Check layout, selection and size
         let key = DrawBucketsKey(
@@ -1089,7 +1139,7 @@ open class STLabel: STTiledView {
         }
         for (index, run) in context.runs.enumerated() {
             // Check visibility
-            guard !run.isHidden else { continue }
+            guard !run.isHidden, !run.flags.contains(.attachment) else { continue }
             let isClockwise = context.isClockwise(run: run)
             let needsToFlip = context.fontManager.needsToFlip(fontId: run.fontId)
             let isSelected = range.range.contains(index)
@@ -1378,6 +1428,12 @@ open class STLabel: STTiledView {
         drawSelectedArea(dirtyRect)
         drawMarkedArea(dirtyRect)
         drawGlyphs(dirtyRect)
+        if !context.attachments.isEmpty, let imageContext = UIGraphicsGetCurrentContext() {
+            STAttachmentDrawing.drawImages(
+                context.shownAttachments(), context: context, in: imageContext,
+                dirtyRect: decorationRect, isShown: isShown
+            )
+        }
         if let cgContext = cgContext {
             drawDecorations.drawForegrounds(in: cgContext, dirtyRect: decorationRect, isShown: isShown)
         }

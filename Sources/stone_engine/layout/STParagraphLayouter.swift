@@ -216,6 +216,17 @@ final class STParagraphLayouter {
                 width: 0,
                 height: context.fontSize)
         }
+        // For an attachment, as long as it is, in the line's em box. Where it
+        // is drawn in that box is the context's to say - see
+        // STContext.rect(of:)
+        else if currentRun.flags.contains(.attachment) {
+            currentRun.position = .init(x: x, y: y)
+            currentRun.frame = .init(
+                x: x,
+                y: y - emAscent,
+                width: currentRun.advance.width,
+                height: context.adjustFontSize)
+        }
         // For other
         else {
             // Cache frequently accessed values
@@ -356,6 +367,16 @@ final class STParagraphLayouter {
                 y: y,
                 width: context.fontSize,
                 height: 0)
+        }
+        // For an attachment, set upright whatever it is: as long along the
+        // line as it is high, in the line's em box
+        else if currentRun.flags.contains(.attachment) {
+            currentRun.position = .init(x: x, y: y)
+            currentRun.frame = .init(
+                x: x,
+                y: y,
+                width: context.adjustFontSize,
+                height: currentRun.advance.height)
         }
         // For clockwise
         else if context.isClockwise(run: currentRun) {

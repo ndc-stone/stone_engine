@@ -76,6 +76,10 @@ public struct STLabelView {
     /// the environment's `openURL` opens it, and any other link does nothing
     public var openLinkAction: ((STLink) -> Void)?
 
+    /// The SwiftUI view an attachment of a view is shown with — see
+    /// `attachmentView(_:)`
+    public var attachmentContent: ((STAttachment) -> AnyView)?
+
     public init(
         _ text: String,
         textParser: STTextParser? = nil,
@@ -164,6 +168,18 @@ public struct STLabelView {
         return view
     }
 
+    /// The view with the SwiftUI views its attachments are shown with.
+    ///
+    /// Asked for each attachment of a view, by the value it was given, and
+    /// asked again whenever the view is updated
+    public func attachmentView<Content: View>(
+        @ViewBuilder _ content: @escaping (STAttachment) -> Content
+    ) -> STLabelView {
+        var view = self
+        view.attachmentContent = { AnyView(content($0)) }
+        return view
+    }
+
     /// What the label does with a link: what it was told to do, or else open
     /// a link to a URL
     @MainActor
@@ -179,9 +195,44 @@ public struct STLabelView {
     }
 
     @MainActor
-    private func update(_ label: STLabel, openURL: OpenURLAction) {
+    private func update(_ label: STLabel, openURL: OpenURLAction, coordinator: Coordinator) {
         label.linkAction = linkAction(openURL: openURL)
+        coordinator.update(content: attachmentContent)
+        if label.attachmentViewProvider == nil {
+            label.attachmentViewProvider = { [weak coordinator] in coordinator?.view(for: $0) }
+        }
         update(label)
+    }
+
+    /// Keeps the views attachments are shown with, so that an update of the
+    /// SwiftUI view gives them their new content rather than new views
+    @MainActor
+    public final class Coordinator {
+        private var content: ((STAttachment) -> AnyView)?
+        private var hosts = [AnyHashable: (attachment: STAttachment, host: STAttachmentHost)]()
+
+        func update(content: ((STAttachment) -> AnyView)?) {
+            self.content = content
+            for (id, entry) in hosts {
+                // One the label has taken away, the text no longer having it
+                if entry.host.view.superview == nil {
+                    hosts[id] = nil
+                }
+                else if let content = content {
+                    entry.host.rootView = content(entry.attachment)
+                }
+                else {
+                    hosts[id] = nil
+                }
+            }
+        }
+
+        func view(for attachment: STAttachment) -> STAttachmentHost.PlatformView? {
+            guard let content = content, case .view(let id) = attachment.content else { return nil }
+            let host = STAttachmentHost(rootView: content(attachment))
+            hosts[id] = (attachment, host)
+            return host.view
+        }
     }
 
     @MainActor
@@ -226,12 +277,16 @@ enum STLayoutLimit {
 
 #if os(iOS)
 extension STLabelView: UIViewRepresentable {
+    public func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
     public func makeUIView(context: Context) -> STLabel {
         return makeLabel()
     }
 
     public func updateUIView(_ label: STLabel, context: Context) {
-        update(label, openURL: context.environment.openURL)
+        update(label, openURL: context.environment.openURL, coordinator: context.coordinator)
     }
 
     public func sizeThatFits(_ proposal: ProposedViewSize, uiView label: STLabel, context: Context) -> CGSize? {
@@ -241,12 +296,16 @@ extension STLabelView: UIViewRepresentable {
 }
 #elseif os(macOS)
 extension STLabelView: NSViewRepresentable {
+    public func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
     public func makeNSView(context: Context) -> STLabel {
         return makeLabel()
     }
 
     public func updateNSView(_ label: STLabel, context: Context) {
-        update(label, openURL: context.environment.openURL)
+        update(label, openURL: context.environment.openURL, coordinator: context.coordinator)
     }
 
     public func sizeThatFits(_ proposal: ProposedViewSize, nsView label: STLabel, context: Context) -> CGSize? {
@@ -255,3 +314,38 @@ extension STLabelView: NSViewRepresentable {
     }
 }
 #endif
+
+/// A SwiftUI view, hosted in a view of the platform's to be set in a line
+@MainActor
+public final class STAttachmentHost {
+    #if os(iOS)
+    public typealias PlatformView = UIView
+    private let controller: UIHostingController<AnyView>
+
+    init(rootView: AnyView) {
+        controller = UIHostingController(rootView: rootView)
+        controller.view.backgroundColor = .clear
+    }
+
+    var rootView: AnyView {
+        get { controller.rootView }
+        set { controller.rootView = newValue }
+    }
+
+    var view: UIView { controller.view }
+    #elseif os(macOS)
+    public typealias PlatformView = NSView
+    private let hostingView: NSHostingView<AnyView>
+
+    init(rootView: AnyView) {
+        hostingView = NSHostingView(rootView: rootView)
+    }
+
+    var rootView: AnyView {
+        get { hostingView.rootView }
+        set { hostingView.rootView = newValue }
+    }
+
+    var view: NSView { hostingView }
+    #endif
+}

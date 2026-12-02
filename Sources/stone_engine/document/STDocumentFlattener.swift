@@ -49,9 +49,12 @@ struct STFlatText {
     /// overlap
     var links: [(charRange: Range<Int>, link: STLink)] = []
 
+    /// The attachments, each with the character it stands as
+    var attachments: [(charIndex: Int, attachment: STAttachment)] = []
+
     /// Whether anything is said beside the text
     var hasTables: Bool {
-        !fontScales.isEmpty || !rubies.isEmpty || !styleIds.isEmpty || !links.isEmpty
+        !fontScales.isEmpty || !rubies.isEmpty || !styleIds.isEmpty || !links.isEmpty || !attachments.isEmpty
     }
 }
 
@@ -112,6 +115,7 @@ enum STDocumentFlattener {
         private var styles: [STStyle] = [.plain]
         private var styleIdsByStyle: [STStyle: Int] = [.plain: 0]
         private var links = [STLink]()
+        private var attachments = [(charIndex: Int, attachment: STAttachment)]()
 
         init(readingFontScale: CGFloat, linkStyle: STStyle) {
             self.readingFontScale = readingFontScale
@@ -156,6 +160,10 @@ enum STDocumentFlattener {
 
                 case .lineBreak:
                     append(["\n"], fontScale: 1, styleId: styleId(of: style), linkId: linkId)
+
+                case .attachment(let attachment):
+                    attachments.append((chars.count, attachment))
+                    append([STAttachment.character], fontScale: 1, styleId: styleId(of: style), linkId: linkId)
                 }
             }
         }
@@ -204,7 +212,8 @@ enum STDocumentFlattener {
                 rubies: rubies,
                 styles: styles,
                 styleIds: isStyled ? styleIds : [],
-                links: linkRanges
+                links: linkRanges,
+                attachments: attachments
             )
         }
     }
