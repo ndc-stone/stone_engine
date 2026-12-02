@@ -11,6 +11,14 @@ import stone_engine
 /// A SwiftUI view that displays read-only text with `STLabel`.
 public struct STLabelView {
     public var text: String
+
+    /// What is set in place of the text, where one is given — see
+    /// `STLabel.document`
+    public var document: STDocument?
+
+    /// What the text is read with, where it is written in a markup — see
+    /// `STTextParser`, and `STMarkdownParser` for Markdown
+    public var textParser: STTextParser?
     public var direction: STDirection
     public var fontSize: CGFloat
     public var lineHeightScale: CGFloat
@@ -62,6 +70,7 @@ public struct STLabelView {
 
     public init(
         _ text: String,
+        textParser: STTextParser? = nil,
         direction: STDirection = .lrTb,
         fontSize: CGFloat = 17,
         lineHeightScale: CGFloat = 1.5,
@@ -75,6 +84,8 @@ public struct STLabelView {
         revealOrigin: STRevealOrigin = .bottom
     ) {
         self.text = text
+        self.document = nil
+        self.textParser = textParser
         self.direction = direction
         self.fontSize = fontSize
         self.lineHeightScale = lineHeightScale
@@ -86,6 +97,36 @@ public struct STLabelView {
         self.revealedCharacterCount = revealedCharacterCount
         self.revealDuration = revealDuration
         self.revealOrigin = revealOrigin
+    }
+
+    /// A label that sets a document. Everything else is as for a text
+    public init(
+        _ document: STDocument,
+        direction: STDirection = .lrTb,
+        fontSize: CGFloat = 17,
+        lineHeightScale: CGFloat = 1.5,
+        rubyFontScale: CGFloat = 0.5,
+        maxLineCount: Int = 0,
+        isShownEllipsis: Bool = false,
+        revealAnimation: STRevealAnimation = .none,
+        revealedCharacterCount: Int = .max,
+        revealDuration: TimeInterval = 0.2,
+        revealOrigin: STRevealOrigin = .bottom
+    ) {
+        self.init(
+            document.plainText,
+            direction: direction,
+            fontSize: fontSize,
+            lineHeightScale: lineHeightScale,
+            rubyFontScale: rubyFontScale,
+            maxLineCount: maxLineCount,
+            isShownEllipsis: isShownEllipsis,
+            revealAnimation: revealAnimation,
+            revealedCharacterCount: revealedCharacterCount,
+            revealDuration: revealDuration,
+            revealOrigin: revealOrigin
+        )
+        self.document = document
     }
 
     @MainActor
@@ -116,6 +157,8 @@ public struct STLabelView {
         label.revealDuration = revealDuration
         label.revealOrigin = revealOrigin
         label.revealedCharacterCount = revealedCharacterCount
+        label.textParser = textParser
+        label.document = document
         label.text = text
     }
 

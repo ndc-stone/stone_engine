@@ -366,10 +366,9 @@ public class STParser {
     // MARK: - Parse
     //--------------------------------------------------------------//
 
+    /// Parses a plain text, with its readings written in the context's
+    /// `rubyNotation` where it has one
     public func parse(text: String?) {
-        // Notify it
-        NotificationCenter.default.post(name: Self.willParse, object: self)
-
         // Take the readings out of the text, where any are written in it.
         // What is set is what is left; where each reading goes is kept beside
         // it, counted in the characters of that
@@ -378,13 +377,38 @@ public class STParser {
             notation: context.rubyNotation,
             readingFontScale: context.rubyFontScale
         )
-        let text = scan.text
+
+        // Parse it
+        parse(flat: STFlatText(scan: scan))
+    }
+
+    /// Parses a document.
+    ///
+    /// The paragraphs are set one to a line, as the lines of a plain text are.
+    /// The context's `rubyNotation` is not read: a document says where its
+    /// readings are
+    public func parse(document: STDocument) {
+        parse(flat: STDocumentFlattener.flatten(document, readingFontScale: context.rubyFontScale))
+    }
+
+    func parse(flat: STFlatText) {
+        // Notify it
+        NotificationCenter.default.post(name: Self.willParse, object: self)
 
         // Materialize the characters once. Every later pass indexes this array
         // instead of walking the string again.
+        let text = flat.text
         chars.removeAll(keepingCapacity: true)
         chars.append(contentsOf: text)
         let charCount = chars.count
+
+        // Check the tables are counted in these characters. Where two of the
+        // characters they were counted in have read back as one, nothing they
+        // say can be put on the right runs, and the text is set plain
+        var flat = flat
+        if flat.hasTables, let tableCount = flat.charCount, tableCount != charCount {
+            flat = STFlatText(text: text, charCount: nil)
+        }
 
         // Prepare the parallel buffers
         charFontIds = .init(repeating: 0, count: charCount)
@@ -392,9 +416,10 @@ public class STParser {
         charAdvances = .init(repeating: .zero, count: charCount)
         charBoundingRects = .init(repeating: .zero, count: charCount)
         charScalars = .init(repeating: 0, count: charCount)
-        charFontScales = scan.fontScales.count == charCount
-            ? scan.fontScales
+        charFontScales = flat.fontScales.count == charCount
+            ? flat.fontScales
             : .init(repeating: 1, count: charCount)
+        let charStyleIds = flat.styleIds.count == charCount ? flat.styleIds : []
 
         tokenRanges.removeAll(keepingCapacity: true)
         runs.removeAll(keepingCapacity: true)
@@ -439,11 +464,11 @@ public class STParser {
         }
 
         // Hold each reading, and the word it is read from, together
-        mergeRubyTokens(scan.rubies)
+        mergeRubyTokens(flat.rubies)
 
         // Say where the readings are. A character becomes one run and they are
         // built in order, so a run is numbered as its character was
-        rubies = scan.rubies.map {
+        rubies = flat.rubies.map {
             STRuby(rbcRunIdRange: $0.baseRange, rtcRunIdRange: $0.readingRange)
         }
 
@@ -483,6 +508,7 @@ public class STParser {
                     tokenRunIndex: tokenRunIndex,
                     fontId: charFontIds[index],
                     fontScale: charFontScales[index],
+                    styleId: charStyleIds.isEmpty ? 0 : charStyleIds[index],
                     scalar: char.unicodeScalars.first?.value ?? 0,
                     flags: flags,
                     punctuation: STPunctuation.valueOf(charatcter: char),
@@ -505,6 +531,8 @@ public class STParser {
         context.runChars = runChars
         context.tokens = tokens
         context.rubies = rubies
+        context.styles = flat.styles
+        context.links = flat.links.map { STLinkRange(runIdRange: $0.charRange, link: $0.link) }
         context.lineCount = 0
         context.lineBoxes = []
 

@@ -611,6 +611,10 @@ public struct STRun {
     /// that size for them to mean anything
     public var fontScale: CGFloat
 
+    /// Which of the context's `styles` the run is set in. The plain style,
+    /// which is the first, unless the text said otherwise
+    public var styleId: Int
+
     public var scalar: UInt32
     public var flags: STRunFlags
     public var punctuation: STPunctuation
@@ -630,6 +634,23 @@ public struct STRun {
         visibility == .invisible
     }
 
+}
+
+/// A link, and the runs it covers.
+///
+/// The ranges of the links of a text do not overlap: where one link was
+/// written inside another, the runs of the inner one are its own
+public struct STLinkRange: Hashable {
+    /// The runs the link covers
+    public var runIdRange: Range<Int>
+
+    /// Where it leads
+    public var link: STLink
+
+    public init(runIdRange: Range<Int>, link: STLink) {
+        self.runIdRange = runIdRange
+        self.link = link
+    }
 }
 
 public struct STToken {

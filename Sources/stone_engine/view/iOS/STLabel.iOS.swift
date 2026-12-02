@@ -26,6 +26,53 @@ open class STLabel: STTiledView {
             setNeedsLayout()
         }
     }
+
+    /// What the label sets in place of its text, where it is given one.
+    ///
+    /// A document says where its styles, links and readings are, so the
+    /// text is not read while one is given, and neither is `rubyNotation`.
+    /// Nothing by default, which leaves the text to be set
+    open var document: STDocument? {
+        didSet {
+            // Check with old value
+            guard oldValue != document else { return }
+            
+            // Set needs layout
+            needsToLayout = true
+            setNeedsLayout()
+        }
+    }
+
+    /// What the text is read with, where it is written in a markup — see
+    /// `STTextParser`, and `STMarkdownParser` for Markdown.
+    ///
+    /// The text is read once each time it changes, and the document it
+    /// reads as is set as `document` would be. Nothing by default, which
+    /// sets the text as it is written
+    open var textParser: STTextParser? {
+        didSet {
+            // Check with old value
+            if let oldValue = oldValue, let textParser = textParser, oldValue.isEqual(to: textParser) { return }
+            if oldValue == nil && textParser == nil { return }
+
+            // Read the text again with it
+            textParserCache = STTextParserCache()
+            
+            // Set needs layout
+            needsToLayout = true
+            setNeedsLayout()
+        }
+    }
+
+    /// What the text parser read the text as, last
+    private var textParserCache = STTextParserCache()
+
+    /// Parses what the label sets into a context
+    func parseContent(into context: STContext) {
+        STParser(context: context).parse(
+            text: text, document: document, textParser: textParser, cache: &textParserCache
+        )
+    }
     
     // Layout
     open var fontSize: CGFloat {
@@ -553,7 +600,7 @@ open class STLabel: STTiledView {
         context.adjustFontScale = scale
         
         // Parse and layout
-        STParser(context: context).parse(text: text)
+        parseContent(into: context)
         STLayout(context: context).layout()
         
         // Check truncated
@@ -612,7 +659,7 @@ open class STLabel: STTiledView {
         // For not adjust
         else {
             // Parse and layout
-            STParser(context: context).parse(text: text)
+            parseContent(into: context)
             STLayout(context: context).layout()
         }
     }
@@ -643,7 +690,7 @@ open class STLabel: STTiledView {
         context.fontManager.refresh()
         
         // Parse and layout
-        STParser(context: context).parse(text: text)
+        parseContent(into: context)
         STLayout(context: context).layout()
         
         // Get rendered size
@@ -691,7 +738,7 @@ open class STLabel: STTiledView {
         // Pares and layout
         context.renderSize = size
         laidOutRenderSize = size
-        STParser(context: context).parse(text: text)
+        parseContent(into: context)
         STLayout(context: context).layout()
         
         // Clear flag

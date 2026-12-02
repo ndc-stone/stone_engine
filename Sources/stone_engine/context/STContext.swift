@@ -33,6 +33,15 @@ open class STContext {
     /// empty for every text that carries none, which is most of them
     public var rubies = [STRuby]()
 
+    /// The styles the runs are set in, by `STRun.styleId`.
+    ///
+    /// The plain style first, and nothing after it for a text that was given
+    /// no style, which is every plain string
+    public internal(set) var styles: [STStyle] = [.plain]
+
+    /// The links in the text, in order. Empty for a text with none
+    public internal(set) var links = [STLinkRange]()
+
     public var lineCount = 0
 
     /// The lines, as the layout set them — see `STLineBox`.

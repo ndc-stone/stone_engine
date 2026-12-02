@@ -1,0 +1,155 @@
+/*
+STStyle.swift
+
+Author: Makoto Kinoshita (mkino@hmdt.jp)
+
+Copyright 2024 Nihon Design Center.
+This software is licensed under the MIT License. See LICENSE for details.
+*/
+
+#if os(iOS)
+import UIKit
+/// The colour a platform draws with
+public typealias STColor = UIColor
+#elseif os(macOS)
+import Cocoa
+/// The colour a platform draws with
+public typealias STColor = NSColor
+#endif
+
+/// How a run of text is set apart from the text around it.
+///
+/// Every property is optional, and one left as nothing says nothing: a style
+/// is laid over the style of what it stands in, and only what it says is
+/// changed. A word in bold inside a red sentence is red and bold.
+///
+/// The set is held to what Japanese text is set with — weight, colour, a
+/// smaller size, the marks set beside a word for emphasis — rather than to
+/// everything a font can be asked for. A style is resolved into one of a few
+/// fonts the text already has, so that the text keeps the measure and the
+/// grid it is set on.
+///
+/// The text is taken apart into runs with these, and the runs know which
+/// they were given. They are not yet drawn differently from the text around
+/// them
+public struct STStyle: Hashable {
+    /// The colour of the glyphs
+    public var color: STColor?
+
+    /// Whether the text is set in the bold of its font
+    public var isBold: Bool?
+
+    /// How large the text is set, against the size of the text around it.
+    ///
+    /// At most one. A larger run would need a taller line than the pitch the
+    /// lines are set on
+    public var fontScale: CGFloat?
+
+    /// Whether the text is set above or below the line, as a superscript or a
+    /// subscript is
+    public var verticalPosition: STVerticalPosition?
+
+    /// The colour laid under the glyphs
+    public var backgroundColor: STColor?
+
+    /// A line drawn along the text
+    public var lineDecoration: STLineDecoration?
+
+    /// The marks set beside each character for emphasis
+    public var emphasisMark: STEmphasisMark?
+
+    public init(
+        color: STColor? = nil,
+        isBold: Bool? = nil,
+        fontScale: CGFloat? = nil,
+        verticalPosition: STVerticalPosition? = nil,
+        backgroundColor: STColor? = nil,
+        lineDecoration: STLineDecoration? = nil,
+        emphasisMark: STEmphasisMark? = nil
+    ) {
+        self.color = color
+        self.isBold = isBold
+        self.fontScale = fontScale
+        self.verticalPosition = verticalPosition
+        self.backgroundColor = backgroundColor
+        self.lineDecoration = lineDecoration
+        self.emphasisMark = emphasisMark
+    }
+
+    /// The style that says nothing, which is what text is set in until it is
+    /// told otherwise
+    public static let plain = STStyle()
+
+    /// Whether the style says nothing at all
+    public var isPlain: Bool { self == .plain }
+
+    /// This style with another laid over it: what the other says, and what
+    /// this one says where the other is silent
+    public func applying(_ other: STStyle) -> STStyle {
+        STStyle(
+            color: other.color ?? color,
+            isBold: other.isBold ?? isBold,
+            fontScale: other.fontScale ?? fontScale,
+            verticalPosition: other.verticalPosition ?? verticalPosition,
+            backgroundColor: other.backgroundColor ?? backgroundColor,
+            lineDecoration: other.lineDecoration ?? lineDecoration,
+            emphasisMark: other.emphasisMark ?? emphasisMark
+        )
+    }
+}
+
+extension STStyle {
+    /// Bold
+    public static let bold = STStyle(isBold: true)
+
+    /// Set in a colour
+    public static func color(_ color: STColor) -> STStyle {
+        STStyle(color: color)
+    }
+
+    /// Set above the line, smaller
+    public static let superscript = STStyle(verticalPosition: .superscript)
+
+    /// Set below the line, smaller
+    public static let `subscript` = STStyle(verticalPosition: .subscript)
+
+    /// Marked beside each character for emphasis
+    public static func emphasis(_ mark: STEmphasisMark = .sesame) -> STStyle {
+        STStyle(emphasisMark: mark)
+    }
+}
+
+/// Where a run of text stands against the line
+public enum STVerticalPosition: Int, CaseIterable, Hashable {
+    /// On the line
+    case normal
+
+    /// Above it, as a superscript is. Down a column, to the right
+    case superscript
+
+    /// Below it, as a subscript is. Down a column, to the left
+    case `subscript`
+}
+
+/// A line drawn along a run of text
+public enum STLineDecoration: Int, CaseIterable, Hashable {
+    /// Beside the text on the side a reader's eye leaves free: under it going
+    /// across the page, to the right of it going down
+    case underline
+
+    /// Through the middle of the text
+    case strikethrough
+}
+
+/// The mark set beside each character of a run for emphasis
+public enum STEmphasisMark: Int, CaseIterable, Hashable {
+    /// The sesame dot, ﹅, which is what emphasis is marked with in most
+    /// Japanese text
+    case sesame
+
+    /// A small round dot, ・
+    case dot
+
+    /// An open circle, ○
+    case circle
+}
