@@ -64,8 +64,7 @@ public struct STDocument: Hashable {
 /// One block of a document.
 ///
 /// Each begins on a line of its own, except a figure the text runs around,
-/// which is put beside the block after it and takes no line. A table is the
-/// block to come
+/// which is put beside the block after it and takes no line
 public enum STBlock: Hashable {
     /// Text set in lines
     case paragraph(STParagraph)
@@ -83,12 +82,16 @@ public enum STBlock: Hashable {
     /// An image or a view the text after it runs around — see `STFloat`
     case float(STFloat)
 
+    /// Rows of cells — see `STTable`
+    case table(STTable)
+
     /// The text of the block, as it is read
     public var plainText: String {
         switch self {
         case .paragraph(let paragraph): return paragraph.plainText
         case .container(let container): return container.blocks.map(\.plainText).joined(separator: "\n")
         case .attachment, .float: return String(STAttachment.character)
+        case .table(let table): return table.plainText
         }
     }
 }
@@ -285,6 +288,10 @@ public enum STDocumentBuilder {
 
     public static func buildExpression(_ float: STFloat) -> [STBlock] {
         [.float(float)]
+    }
+
+    public static func buildExpression(_ table: STTable) -> [STBlock] {
+        [.table(table)]
     }
 
     public static func buildExpression(_ blocks: [STBlock]) -> [STBlock] {

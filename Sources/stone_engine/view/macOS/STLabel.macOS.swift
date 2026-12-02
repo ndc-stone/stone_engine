@@ -1041,6 +1041,10 @@ open class STLabel: NSView {
         let count = context.runs.count
         guard count > 0 else { return 0 ..< 0 }
 
+        // Where the runs are not in order across the page, there is no
+        // looking for them by halving: take them all
+        guard !context.hasRunsOutOfLineOrder else { return 0 ..< count }
+
         // Pad by a line, so glyphs overhanging their line box are not clipped away
         let lineHeight = context.lineHeight
         let searchRect = rect.insetBy(dx: -lineHeight, dy: -lineHeight)
@@ -1369,8 +1373,9 @@ open class STLabel: NSView {
         let cgContext = decorations.isEmpty ? nil : NSGraphicsContext.current?.cgContext
 
         // Draw
-        if !context.blockBoxes.isEmpty, let boxContext = NSGraphicsContext.current?.cgContext {
+        if !context.blockBoxes.isEmpty || !context.tableBoxes.isEmpty, let boxContext = NSGraphicsContext.current?.cgContext {
             STDecorations.drawBlockBoxes(context.blockBoxes, direction: direction, in: boxContext, dirtyRect: dirtyRect)
+            STDecorations.drawTableBoxes(context.tableBoxes, direction: direction, in: boxContext, dirtyRect: dirtyRect)
         }
         if let cgContext = cgContext {
             decorations.drawBackgrounds(in: cgContext, dirtyRect: decorationRect, isShown: isShown)

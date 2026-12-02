@@ -259,7 +259,7 @@ final class STDocumentTests: STEngineTestCase {
 
     func testMarkdownTable() {
         let context = markdown("| 語 | 読み |\n|---|---|\n| 猫 | ねこ |")
-        XCTAssertEqual(runText(context), "語\u{3000}読み\n猫\u{3000}ねこ")
+        XCTAssertEqual(runText(context), "語\n読み\n猫\nねこ")
     }
 
     func testMarkdownRubyNotation() {

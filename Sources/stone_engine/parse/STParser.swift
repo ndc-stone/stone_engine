@@ -564,7 +564,9 @@ public class STParser {
         context.blocks = flat.blocks
         context.containers = flat.containers
         context.floats = flat.floats.filter { $0.charIndex < charCount }
+        context.tables = flat.tables
         context.blockBoxes = []
+        context.tableBoxes = []
         context.lineCount = 0
         context.lineBoxes = []
 

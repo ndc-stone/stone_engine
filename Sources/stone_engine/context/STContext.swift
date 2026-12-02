@@ -61,6 +61,23 @@ open class STContext {
     /// The runs that are figures the text runs around
     private(set) var floatRunIds = Set<Int>()
 
+    /// The tables of the text, by `STLayoutBlock.tableId`. Empty for a text
+    /// with none
+    var tables = [STLayoutTable]()
+
+    /// The tables, as they were laid out. Only those whose first line is
+    /// shown
+    public internal(set) var tableBoxes = [STTableBox]()
+
+    /// Whether the runs may be drawn out of the order the lines follow one
+    /// another in: a figure beside the lines is drawn where it was put, and
+    /// the lines of the cells of a row of a table go back to the top of the
+    /// row. Whatever looks for the runs in a place then cannot take them to
+    /// go on across the page in order
+    var hasRunsOutOfLineOrder: Bool {
+        !floats.isEmpty || !tables.isEmpty
+    }
+
     /// Whether a run is a figure the text runs around, rather than set in a
     /// line. Such a run is put beside the lines, and its frame is where it is
     /// drawn

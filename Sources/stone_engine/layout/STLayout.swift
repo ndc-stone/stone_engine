@@ -79,6 +79,17 @@ public class STLayout {
     }
     private var pendingFloats = [PendingFloat]()
 
+    /// The tables, where they were put: along the lines, where each column
+    /// begins and the last ends; across them, where each row begins and the
+    /// last ends, as the next line after it would begin
+    private struct PendingTable {
+        var tableId: Int
+        var columnBoundaries: [CGFloat]
+        var rowTops: [CGFloat]
+        var firstLine: Int
+    }
+    private var pendingTables = [PendingTable]()
+
     /// How far the block of lines was moved across, once laid out
     private var blockShift: CGFloat = 0
 
@@ -87,14 +98,31 @@ public class STLayout {
     private var shownBlockLines: Int {
         let shown = shownLineCount
         guard shown > 0, !lineSkips.isEmpty else { return shown }
-        let skips = lineSkips[min(shown, lineSkips.count) - 1]
         let isAllShown = shown >= context.lineCount
-        return shown + skips + (isAllShown ? trailingSkip : 0)
+        return blockLines(ofFirst: shown, trailing: isAllShown ? trailingSkip : 0)
     }
 
     /// How many line pitches all the lines take
     private var totalBlockLines: Int {
-        context.lineCount + (lineSkips.last ?? 0) + trailingSkip
+        blockLines(ofFirst: context.lineCount, trailing: trailingSkip)
+    }
+
+    /// How many line pitches the first lines given reach over, the pitches
+    /// left empty among them included, and those given after the last.
+    ///
+    /// The lines follow one another across the page, but for those of the
+    /// cells of a row of a table, which go back to the top of the row: the
+    /// furthest of them is then not always the last
+    private func blockLines(ofFirst count: Int, trailing: Int) -> Int {
+        let lineCount = min(count, lineSkips.count)
+        guard lineCount > 0 else { return count + trailing }
+        let last = lineCount + lineSkips[lineCount - 1] + (count - lineCount) + trailing
+        guard !pendingTables.isEmpty else { return last }
+        var lines = last
+        for line in 0 ..< lineCount {
+            lines = max(lines, line + lineSkips[line] + 1)
+        }
+        return lines
     }
 
     private var isVertical: Bool { context.direction == .tbRl }
@@ -189,6 +217,20 @@ public class STLayout {
         // figures' places in `layouter.exclusions`
         var floatContainers = [[Int]]()
 
+        // The table being set: where its columns and rows are, so far as it
+        // has come, the cell being set, and where each cell set so far ends
+        struct OpenTable {
+            var id: Int
+            var columnBoundaries: [CGFloat]
+            var rowTops: [CGFloat]
+            var finishedRows: Int
+            var cellEnds: [CGFloat?]
+            var cellIndex: Int
+            var firstLine: Int
+        }
+        let tables = context.tables
+        var openTable: OpenTable?
+
         // How far in from either end of the room the blocks inside a run of
         // boxes are set, and the boxes themselves
         func inset(of containerIds: [Int]) -> (start: CGFloat, end: CGFloat) {
@@ -219,6 +261,55 @@ public class STLayout {
                 }
             }
             return skip
+        }
+
+        // The lines to be skipped for the next line to begin at a place
+        func skipLines(to place: CGFloat) -> Int {
+            Int(((place - cursor(0)) / pitch).rounded())
+        }
+
+        // Ends the cell being set where the next line would begin
+        func finishCell(skip: Int) {
+            guard let table = openTable else { return }
+            let style = tables[table.id].style
+            openTable?.cellEnds[table.cellIndex] = cursor(skip) + CGFloat(style.cellPaddingAfter) * pitch
+        }
+
+        // Ends the rows before the one given: each as far on as the furthest
+        // of the cells that end in it, and a line at least
+        func finishRows(before row: Int) {
+            guard var table = openTable else { return }
+            let layoutTable = tables[table.id]
+            let style = layoutTable.style
+            let least = CGFloat(style.cellPaddingBefore + 1 + style.cellPaddingAfter) * pitch
+            while table.finishedRows < min(row, layoutTable.rowCount) {
+                let k = table.finishedRows
+                var end = table.rowTops[k] + least
+                for (index, cell) in layoutTable.cells.enumerated() where cell.row + cell.rowSpan - 1 == k {
+                    if let cellEnd = table.cellEnds[index] {
+                        end = max(end, cellEnd)
+                    }
+                }
+                table.rowTops[k + 1] = end
+                table.finishedRows += 1
+            }
+            openTable = table
+        }
+
+        // Ends the table, where its rows end, and goes on past it
+        func closeTable(skip: inout Int) {
+            guard openTable != nil else { return }
+            finishCell(skip: skip)
+            finishRows(before: .max)
+            guard let table = openTable else { return }
+            let end = table.rowTops[table.finishedRows]
+            pendingTables.append(PendingTable(
+                tableId: table.id, columnBoundaries: table.columnBoundaries,
+                rowTops: Array(table.rowTops[0 ... table.finishedRows]), firstLine: table.firstLine
+            ))
+            openTable = nil
+            skip = skipLines(to: end)
+            pendingSpace = tables[table.id].style.spaceAfter
         }
 
         // Closes the boxes from the one given inwards
@@ -254,6 +345,27 @@ public class STLayout {
                 let block = blocks[blockIndex]
                 var skip = attachmentSkip
                 attachmentSkip = 0
+                var isCellStart = false
+
+                // Leave the table it does not stand in, or go on to the next
+                // cell: at the top of its row, which the rows before it end
+                // at
+                if let table = openTable, block.tableId != table.id {
+                    closeTable(skip: &skip)
+                    previous = nil
+                }
+                else if let table = openTable, block.cellIndex != table.cellIndex {
+                    finishCell(skip: skip)
+                    let cell = tables[table.id].cells[block.cellIndex]
+                    finishRows(before: cell.row)
+                    if let table = openTable {
+                        skip = skipLines(to: table.rowTops[cell.row] + CGFloat(tables[table.id].style.cellPaddingBefore) * pitch)
+                    }
+                    openTable?.cellIndex = block.cellIndex
+                    previous = nil
+                    pendingSpace = 0
+                    isCellStart = true
+                }
 
                 // Lay the space after the block before against this one
                 if let previous = previous {
@@ -291,14 +403,52 @@ public class STLayout {
                     skip += style.paddingBefore
                 }
 
-                // And the space before the block itself
-                pendingSpace = max(pendingSpace, block.style.spaceBefore)
-                skip += isAtStart ? 0 : pendingSpace
-                pendingSpace = 0
+                // Begin a table: past every figure, with its columns as wide
+                // as they come to in the room
+                if block.tableId >= 0, openTable == nil {
+                    let table = tables[block.tableId]
+                    pendingSpace = max(pendingSpace, table.style.spaceBefore)
+                    skip += isAtStart ? 0 : pendingSpace
+                    pendingSpace = 0
+                    isAtStart = false
+                    skip = clearSkip(skip) { _ in true }
+
+                    let outer = inset(of: table.containerIds)
+                    var rowTops = [CGFloat](repeating: 0, count: table.rowCount + 1)
+                    rowTops[0] = cursor(skip)
+                    openTable = OpenTable(
+                        id: block.tableId,
+                        columnBoundaries: columnBoundaries(
+                            of: block.tableId, from: room.start + outer.start, to: room.end - outer.end
+                        ),
+                        rowTops: rowTops,
+                        finishedRows: 0,
+                        cellEnds: [CGFloat?](repeating: nil, count: table.cells.count),
+                        cellIndex: block.cellIndex,
+                        firstLine: context.lineCount
+                    )
+                    let cell = table.cells[block.cellIndex]
+                    finishRows(before: cell.row)
+                    if let openTable = openTable {
+                        skip = skipLines(to: openTable.rowTops[cell.row] + CGFloat(table.style.cellPaddingBefore) * pitch)
+                    }
+                    isCellStart = true
+                }
+
+                // And the space before the block itself, which a block that
+                // begins a cell has none of
+                if isCellStart {
+                    pendingSpace = 0
+                }
+                else {
+                    pendingSpace = max(pendingSpace, block.style.spaceBefore)
+                    skip += isAtStart ? 0 : pendingSpace
+                    pendingSpace = 0
+                }
                 isAtStart = false
 
                 // Begin past the figures it is not to run around
-                if block.style.clear != .none {
+                if block.style.clear != .none, block.tableId < 0 {
                     let exclusions = layouter.exclusions
                     skip = clearSkip(skip) { block.style.clear.clears(exclusions[$0].side) }
                 }
@@ -317,12 +467,20 @@ public class STLayout {
                     floatContainers.append(float.containerIds)
                 }
 
-                // Begin it
-                let containerInset = inset(of: block.containerIds)
+                // Begin it, in its cell where it stands in a table
+                var blockInset = inset(of: block.containerIds)
+                if let table = openTable, block.tableId == table.id {
+                    let cell = tables[table.id].cells[block.cellIndex]
+                    let padding = tables[table.id].style.cellPadding * em
+                    blockInset = (
+                        table.columnBoundaries[cell.column] + padding - room.start,
+                        room.end - table.columnBoundaries[cell.column + cell.columnSpan] + padding
+                    )
+                }
                 layouter.beginParagraph(
                     roomInset: (
-                        containerInset.start + block.style.startIndent * em,
-                        containerInset.end + block.style.endIndent * em
+                        blockInset.start + block.style.startIndent * em,
+                        blockInset.end + block.style.endIndent * em
                     ),
                     firstLineIndent: block.style.firstLineIndent * em,
                     textAlign: block.style.textAlign ?? context.textAlign,
@@ -346,6 +504,7 @@ public class STLayout {
         // The next line is then the one after the line being set
         isAtEnd = true
         var skip = attachmentSkip
+        closeTable(skip: &skip)
         pendingSpace = 0
         closeBoxes(downTo: 0, skip: &skip, lastLine: context.lineCount)
         for exclusion in layouter.exclusions {
@@ -354,6 +513,215 @@ public class STLayout {
             }
         }
         trailingSkip = skip
+    }
+
+    //--------------------------------------------------------------//
+    // MARK: - Table
+    //--------------------------------------------------------------//
+
+    /// How long the text of a cell is along the line: on one line, as long
+    /// as its longest paragraph; broken wherever it can be, as long as its
+    /// longest word
+    private func measure(cell: STLayoutCell, of table: STLayoutTable) -> (min: CGFloat, max: CGFloat) {
+        let em = context.adjustFontSize
+        let runs = context.runs
+        let range = cell.charRange.clamped(to: 0 ..< runs.count)
+
+        // How long a run is along the line, a reading counting for nothing
+        func length(_ run: STRun) -> CGFloat {
+            guard !run.isNewline, !run.flags.contains(.rubyText) else { return 0 }
+            if isVertical {
+                return run.flags.contains(.attachment) ? run.advance.height : em * run.fontScale
+            }
+            return run.advance.width
+        }
+
+        // The paragraph styles of its blocks, to count their indents in
+        var indent: CGFloat = 0
+        for block in context.blocks where block.tableId >= 0 && range.contains(block.charStart) {
+            let style = block.style
+            indent = max(indent, (style.startIndent + style.endIndent + max(style.firstLineIndent, 0)) * em)
+        }
+
+        var longestLine: CGFloat = 0
+        var longestToken: CGFloat = 0
+        var line: CGFloat = 0
+        var token: CGFloat = 0
+        var tokenId = -1
+        for runId in range {
+            let run = runs[runId]
+            if run.tokenId != tokenId {
+                longestToken = max(longestToken, token)
+                token = 0
+                tokenId = run.tokenId
+            }
+            if run.isNewline {
+                longestLine = max(longestLine, line)
+                line = 0
+                continue
+            }
+            let runLength = length(run)
+            line += runLength
+            token += runLength
+        }
+        longestLine = max(longestLine, line)
+        longestToken = max(longestToken, token)
+        return (longestToken + indent, longestLine + indent)
+    }
+
+    /// Where the columns of a table begin, and the last ends, along the
+    /// lines of the room given.
+    ///
+    /// A column of a width of its own has it. The rest share what is left:
+    /// each is as wide as its widest line where they all fit, and where they
+    /// do not, as wide as its longest word and as much more as there is room
+    /// for, shared out by how much more each would take
+    private func columnBoundaries(of tableId: Int, from start: CGFloat, to end: CGFloat) -> [CGFloat] {
+        let table = context.tables[tableId]
+        let style = table.style
+        let em = context.adjustFontSize
+        let count = table.columnCount
+        let padding = style.cellPadding * em * 2
+        let room = max(end - start, 0)
+
+        // What the text of the cells asks of each column. A cell over more
+        // than one column asks it of them all, shared out evenly where they
+        // do not give it already
+        var mins = [CGFloat](repeating: padding + em, count: count)
+        var maxes = mins
+        let measures = table.cells.map { measure(cell: $0, of: table) }
+        for (cell, measure) in zip(table.cells, measures) where cell.columnSpan == 1 && cell.column < count {
+            mins[cell.column] = max(mins[cell.column], measure.min + padding)
+            maxes[cell.column] = max(maxes[cell.column], measure.max + padding)
+        }
+        for (cell, measure) in zip(table.cells, measures) where cell.columnSpan > 1 {
+            let columns = cell.column ..< min(cell.column + cell.columnSpan, count)
+            guard !columns.isEmpty else { continue }
+            let share = CGFloat(columns.count)
+            let minShort = measure.min + padding - columns.reduce(0) { $0 + mins[$1] }
+            let maxShort = measure.max + padding - columns.reduce(0) { $0 + maxes[$1] }
+            for column in columns {
+                if minShort > 0 { mins[column] += minShort / share }
+                if maxShort > 0 { maxes[column] += maxShort / share }
+            }
+        }
+
+        // The columns of widths of their own
+        var widths = [CGFloat](repeating: 0, count: count)
+        var autoColumns = [Int]()
+        for column in 0 ..< count {
+            switch style.column(column).width {
+            case .auto: autoColumns.append(column)
+            case .fixed(let width): widths[column] = width * em
+            case .fraction(let fraction): widths[column] = fraction * room
+            }
+        }
+
+        // And the rest. Where they do not all fit, a column whose widest
+        // line fits in an even share of what is left is given it whole,
+        // until none of those left does
+        var left = max(room - widths.reduce(0, +), 0)
+        if !style.fillsWidth, autoColumns.reduce(0, { $0 + maxes[$1] }) > left {
+            var isSettled = false
+            while !isSettled, !autoColumns.isEmpty {
+                isSettled = true
+                let share = left / CGFloat(autoColumns.count)
+                for column in autoColumns where maxes[column] <= share {
+                    widths[column] = maxes[column]
+                    left -= maxes[column]
+                    isSettled = false
+                }
+                autoColumns.removeAll { widths[$0] > 0 }
+            }
+        }
+        let sumMin = autoColumns.reduce(0) { $0 + mins[$1] }
+        let sumMax = autoColumns.reduce(0) { $0 + maxes[$1] }
+        for column in autoColumns {
+            if sumMax <= left {
+                widths[column] = style.fillsWidth && sumMax > 0 ? maxes[column] * left / sumMax : maxes[column]
+            }
+            else if sumMin < left {
+                widths[column] = mins[column] + (maxes[column] - mins[column]) * (left - sumMin) / (sumMax - sumMin)
+            }
+            else {
+                widths[column] = mins[column]
+            }
+        }
+
+        var boundaries = [start]
+        for width in widths {
+            boundaries.append(boundaries[boundaries.count - 1] + width)
+        }
+        return boundaries
+    }
+
+    /// Puts the tables where their lines came to be, leaving out those whose
+    /// first line is not shown
+    private func makeTableBoxes() {
+        guard !pendingTables.isEmpty else {
+            context.tableBoxes = []
+            return
+        }
+
+        let em = context.adjustFontSize
+        let gap = context.adjustLineHeight - em
+        let shownLines = shownLineCount
+
+        // A place across the lines, and along them, in the page's terms
+        func rect(blockStart: CGFloat, blockEnd: CGFloat, inlineStart: CGFloat, inlineEnd: CGFloat) -> CGRect {
+            switch context.direction {
+            case .lrTb:
+                return CGRect(
+                    x: inlineStart, y: blockStart - emAscent + blockShift,
+                    width: inlineEnd - inlineStart, height: blockEnd - blockStart
+                )
+            case .tbRl:
+                return CGRect(
+                    x: -blockEnd + em + blockShift, y: inlineStart,
+                    width: blockEnd - blockStart, height: inlineEnd - inlineStart
+                )
+            }
+        }
+
+        var boxes = [STTableBox]()
+        for pending in pendingTables where pending.firstLine < shownLines {
+            let table = context.tables[pending.tableId]
+            let rows = pending.rowTops.count - 1
+            let columns = pending.columnBoundaries.count - 1
+            guard rows > 0, columns > 0 else { continue }
+            var cells = [STTableCellBox]()
+            for cell in table.cells where cell.row < rows && cell.column < columns {
+                let lastRow = min(cell.row + cell.rowSpan, rows)
+                let lastColumn = min(cell.column + cell.columnSpan, columns)
+                cells.append(STTableCellBox(
+                    rect: rect(
+                        blockStart: pending.rowTops[cell.row] - gap * 0.5,
+                        blockEnd: pending.rowTops[lastRow] - gap * 0.5,
+                        inlineStart: pending.columnBoundaries[cell.column],
+                        inlineEnd: pending.columnBoundaries[lastColumn]
+                    ),
+                    row: cell.row,
+                    column: cell.column,
+                    rowSpan: lastRow - cell.row,
+                    columnSpan: lastColumn - cell.column,
+                    isHeader: cell.row < table.headerRowCount,
+                    backgroundColor: cell.backgroundColor
+                ))
+            }
+            boxes.append(STTableBox(
+                rect: rect(
+                    blockStart: pending.rowTops[0] - gap * 0.5,
+                    blockEnd: pending.rowTops[rows] - gap * 0.5,
+                    inlineStart: pending.columnBoundaries[0],
+                    inlineEnd: pending.columnBoundaries[columns]
+                ),
+                style: table.style,
+                rowCount: rows,
+                columnCount: columns,
+                cells: cells
+            ))
+        }
+        context.tableBoxes = boxes
     }
 
     /// Puts a figure the text runs around against an end of the room, at a
@@ -586,6 +954,11 @@ public class STLayout {
             inkTop = min(inkTop, float.blockStart - emAscent)
             inkBottom = max(inkBottom, float.blockStart + float.blockLength - emAscent)
         }
+        let halfGap = (lineHeight - context.adjustFontSize) * 0.5
+        for table in pendingTables {
+            inkTop = min(inkTop, (table.rowTops.first ?? 0) - halfGap - emAscent)
+            inkBottom = max(inkBottom, (table.rowTops.last ?? 0) - halfGap - emAscent)
+        }
 
         let blockTop = min(gridTop, inkTop)
         let blockBottom = max(gridBottom, inkBottom == -CGFloat.greatestFiniteMagnitude ? gridBottom : inkBottom)
@@ -776,6 +1149,10 @@ public class STLayout {
         for box in context.blockBoxes {
             maxY = max(maxY, box.rect.maxY)
         }
+        for box in context.tableBoxes {
+            maxX = max(maxX, box.rect.maxX)
+            maxY = max(maxY, box.rect.maxY)
+        }
         let height = max(context.lineHeight * CGFloat(shownBlockLines), maxY)
         context.renderedSize = .init(width: maxX, height: height)
     }
@@ -853,6 +1230,7 @@ public class STLayout {
         shiftPositionLrTb()
         alignText()
         makeBlockBoxes()
+        makeTableBoxes()
         makeFloatFrames()
         updateRenderedSizeLrTb()
         updateVisibility()
@@ -864,6 +1242,7 @@ public class STLayout {
         let pitch = context.adjustLineHeight
         let pendingBoxes = self.pendingBoxes
         let pendingFloats = self.pendingFloats
+        let pendingTables = self.pendingTables
         let trailingSkip = self.trailingSkip
         let totalBlockLines = self.totalBlockLines
         let renderWidth = context.renderSize.width
@@ -896,7 +1275,12 @@ public class STLayout {
                 maxX = max(maxX, -float.blockStart + adjustFontSize)
                 minX = min(minX, -(float.blockStart + float.blockLength) + adjustFontSize)
             }
-            if trailingSkip > 0 {
+            let halfGap = (pitch - adjustFontSize) * 0.5
+            for table in pendingTables {
+                maxX = max(maxX, -(table.rowTops.first ?? 0) + halfGap + adjustFontSize)
+                minX = min(minX, -(table.rowTops.last ?? 0) + halfGap + adjustFontSize)
+            }
+            if trailingSkip > 0 || !pendingTables.isEmpty {
                 minX = min(minX, -CGFloat(totalBlockLines - 1) * pitch)
             }
             guard minX < .greatestFiniteMagnitude && maxX > .greatestFiniteMagnitude * -1 else { return }
@@ -961,6 +1345,12 @@ public class STLayout {
             minX = min(minX, box.rect.minX)
             maxX = max(maxX, box.rect.maxX)
         }
+        for box in context.tableBoxes {
+            minX = min(minX, box.rect.minX)
+            maxX = max(maxX, box.rect.maxX)
+            minY = min(minY, box.rect.minY)
+            maxY = max(maxY, box.rect.maxY)
+        }
         if minX < .greatestFiniteMagnitude && maxX > 0 {
             context.renderedSize.width = max(context.lineHeight * CGFloat(shownBlockLines), maxX - minX)
         }
@@ -981,6 +1371,7 @@ public class STLayout {
         applyTateChuYokoTbRl()
         alignText()
         makeBlockBoxes()
+        makeTableBoxes()
         makeFloatFrames()
         updateRenderedSizeTbRl()
         updateVisibility()
@@ -1262,6 +1653,7 @@ public class STLayout {
         )
         pendingBoxes = []
         pendingFloats = []
+        pendingTables = []
         trailingSkip = 0
         if context.blocks.isEmpty {
             for runIdRange in paragraphRanges() {

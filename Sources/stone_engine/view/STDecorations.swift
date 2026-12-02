@@ -276,6 +276,79 @@ struct STDecorations {
         cgContext.restoreGState()
     }
 
+    /// Draws the tables given: the table's colour, the head's and each
+    /// cell's own, then the lines. A line between two cells is centred on
+    /// where they meet, and the lines round the table are inside it
+    static func drawTableBoxes(_ tables: [STTableBox], direction: STDirection, in cgContext: CGContext, dirtyRect: CGRect) {
+        guard !tables.isEmpty else { return }
+        let isVertical = direction == .tbRl
+        cgContext.saveGState()
+        for table in tables where table.rect.intersects(dirtyRect) {
+            let style = table.style
+
+            // The colours
+            if let color = style.backgroundColor {
+                cgContext.setFillColor(color.cgColor)
+                cgContext.fill(table.rect)
+            }
+            for cell in table.cells {
+                guard let color = cell.backgroundColor ?? (cell.isHeader ? style.headerBackgroundColor : nil) else { continue }
+                cgContext.setFillColor(color.cgColor)
+                cgContext.fill(cell.rect)
+            }
+
+            // The lines. Each cell draws the line before it and the one at
+            // its start, and the table the two at its far edges
+            guard let borderColor = style.borderColor, style.borderWidth > 0 else { continue }
+            cgContext.setFillColor(borderColor.cgColor)
+            let width = style.borderWidth
+            let outer = table.rect
+
+            // A line across the lines at a place, between two places along them
+            func beforeLine(at place: CGFloat, from start: CGFloat, to end: CGFloat) -> CGRect {
+                isVertical
+                    ? CGRect(x: place - width * 0.5, y: start, width: width, height: end - start)
+                    : CGRect(x: start, y: place - width * 0.5, width: end - start, height: width)
+            }
+            // A line along the lines at a place, between two places across them
+            func startLine(at place: CGFloat, from start: CGFloat, to end: CGFloat) -> CGRect {
+                isVertical
+                    ? CGRect(x: start, y: place - width * 0.5, width: end - start, height: width)
+                    : CGRect(x: place - width * 0.5, y: start, width: width, height: end - start)
+            }
+
+            // The edges round the table, inside it
+            let blockMin = isVertical ? outer.minX : outer.minY
+            let blockMax = isVertical ? outer.maxX : outer.maxY
+            let inlineMin = isVertical ? outer.minY : outer.minX
+            let inlineMax = isVertical ? outer.maxY : outer.maxX
+            let tableBefore = isVertical ? blockMax - width * 0.5 : blockMin + width * 0.5
+            let tableAfter = isVertical ? blockMin + width * 0.5 : blockMax - width * 0.5
+            cgContext.fill(beforeLine(at: tableBefore, from: inlineMin, to: inlineMax))
+            cgContext.fill(beforeLine(at: tableAfter, from: inlineMin, to: inlineMax))
+            cgContext.fill(startLine(at: inlineMin + width * 0.5, from: blockMin, to: blockMax))
+            cgContext.fill(startLine(at: inlineMax - width * 0.5, from: blockMin, to: blockMax))
+
+            // And between the cells
+            for cell in table.cells {
+                let rect = cell.rect
+                let cellInlineMin = isVertical ? rect.minY : rect.minX
+                let cellInlineMax = isVertical ? rect.maxY : rect.maxX
+                let cellBlockMin = isVertical ? rect.minX : rect.minY
+                let cellBlockMax = isVertical ? rect.maxX : rect.maxY
+                if cell.row > 0 {
+                    cgContext.fill(beforeLine(
+                        at: isVertical ? cellBlockMax : cellBlockMin, from: cellInlineMin, to: cellInlineMax
+                    ))
+                }
+                if cell.column > 0 {
+                    cgContext.fill(startLine(at: cellInlineMin, from: cellBlockMin, to: cellBlockMax))
+                }
+            }
+        }
+        cgContext.restoreGState()
+    }
+
     /// Lays a highlight under the rectangles given, with its corners rounded
     static func drawHighlight(_ rects: [CGRect], color: CGColor, in cgContext: CGContext) {
         cgContext.saveGState()

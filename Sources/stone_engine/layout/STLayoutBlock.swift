@@ -30,6 +30,41 @@ struct STLayoutBlock: Hashable {
 
     /// Whether it is an attachment set on lines of its own
     var isAttachment: Bool
+
+    /// The table and the cell of it it stands in, by `STContext.tables` and
+    /// `STLayoutTable.cells`. Minus one where it stands in none
+    var tableId: Int = -1
+    var cellIndex: Int = -1
+}
+
+/// A table as the layout reads it — see `STTable`. Its cells hold blocks,
+/// which are among the blocks of the text, each saying the cell it stands in
+struct STLayoutTable: Hashable {
+    var style: STTableStyle
+    var headerRowCount: Int
+    var rowCount: Int
+    var columnCount: Int
+
+    /// The cells, in the order they were given, which is the order of their
+    /// blocks
+    var cells: [STLayoutCell]
+
+    /// The boxes it stands in, outermost first
+    var containerIds: [Int]
+}
+
+/// A cell of a table, as the layout reads it
+struct STLayoutCell: Hashable {
+    /// Where it stands, and how far it reaches
+    var row: Int
+    var column: Int
+    var rowSpan: Int
+    var columnSpan: Int
+
+    /// The characters of its blocks
+    var charRange: Range<Int>
+
+    var backgroundColor: STColor?
 }
 
 /// A figure the text runs around, as the layout reads it — see `STFloat`

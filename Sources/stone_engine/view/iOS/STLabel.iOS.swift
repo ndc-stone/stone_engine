@@ -1421,8 +1421,9 @@ open class STLabel: STTiledView {
         let cgContext = drawDecorations.isEmpty ? nil : UIGraphicsGetCurrentContext()
 
         // Draw
-        if !context.blockBoxes.isEmpty, let boxContext = UIGraphicsGetCurrentContext() {
+        if !context.blockBoxes.isEmpty || !context.tableBoxes.isEmpty, let boxContext = UIGraphicsGetCurrentContext() {
             STDecorations.drawBlockBoxes(context.blockBoxes, direction: direction, in: boxContext, dirtyRect: dirtyRect)
+            STDecorations.drawTableBoxes(context.tableBoxes, direction: direction, in: boxContext, dirtyRect: dirtyRect)
         }
         if let cgContext = cgContext {
             drawDecorations.drawBackgrounds(in: cgContext, dirtyRect: decorationRect, isShown: isShown)

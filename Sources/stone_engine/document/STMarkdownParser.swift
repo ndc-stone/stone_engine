@@ -19,9 +19,8 @@ import Foundation
 /// A heading is a paragraph in bold. An item of a list is a paragraph begun
 /// with its bullet or its number, set in by an em for each list it stands in,
 /// and an item with a bullet hangs it out in front of its lines. A quotation
-/// and a block of code are set in boxes of their own. A row of a table is a
-/// paragraph with its cells set apart by an ideographic space, until the
-/// layout learns to set tables.
+/// and a block of code are set in boxes of their own. A table is a table, its
+/// head in bold and its columns aligned as the Markdown asks.
 ///
 /// A line break that Markdown reads as a space — a line of the source that
 /// simply goes on — is left out where it falls between Japanese characters,
@@ -138,8 +137,20 @@ public struct STMarkdownParser: STTextParser, Equatable {
     private struct Builder {
         let parser: STMarkdownParser
 
-        /// The paragraphs, each with the boxes it stands in, outermost first
-        private var paragraphs = [(paragraph: STParagraph, boxes: [(id: Int, style: STBoxStyle)])]()
+        /// The cell of a table a paragraph is
+        struct Cell {
+            var table: Int
+            var row: Int
+            var column: Int
+            var isHeader: Bool
+            var alignments: [STTextAlign?]
+        }
+
+        /// The paragraphs, each with the boxes it stands in, outermost first,
+        /// and the cell of a table it is
+        private var paragraphs = [Item]()
+        typealias Item = (paragraph: STParagraph, boxes: [(id: Int, style: STBoxStyle)], cell: Cell?)
+        private var cell: Cell?
         private var paragraphStyle = STParagraphStyle.plain
         private var boxes = [(id: Int, style: STBoxStyle)]()
         private var isCode = false
@@ -160,24 +171,13 @@ public struct STMarkdownParser: STTextParser, Equatable {
         /// Goes into the block a run stands in, beginning a paragraph where it
         /// is not the one the run before stood in
         mutating func enter(block intent: PresentationIntent?) {
-            // The paragraph the run belongs to. The cells of a row of a table
-            // are set on one line, so a cell belongs to its row
+            // The paragraph the run belongs to. A cell of a table is a
+            // paragraph of its own
             let components = intent?.components ?? []
-            var cell: Int?
-            if let first = components.first, case .tableCell = first.kind {
-                cell = first.identity
-            }
-            let identity = cell != nil && components.count > 1
-                ? components[1].identity
-                : components.first?.identity
+            let identity = components.first?.identity
 
-            // For the same paragraph. A cell after the first is set apart from
-            // the one before it
+            // For the same paragraph
             if hasBlock, identity == blockIdentity {
-                if let cell = cell, cell != cellIdentity {
-                    appendRaw([.text("\u{3000}")])
-                }
-                cellIdentity = cell
                 return
             }
 
@@ -185,8 +185,9 @@ public struct STMarkdownParser: STTextParser, Equatable {
             flushParagraph()
             hasBlock = true
             blockIdentity = identity
-            cellIdentity = cell
+            cell = Self.cell(of: components)
             isHeading = components.contains { if case .header = $0.kind { return true }; return false }
+                || cell?.isHeader == true
             paragraphStyle = style(of: components)
             boxes = components.reversed().compactMap { component in
                 switch component.kind {
@@ -221,8 +222,31 @@ public struct STMarkdownParser: STTextParser, Equatable {
                 : STParagraphStyle(firstLineIndent: -1, startIndent: CGFloat(depth))
         }
 
-        // The cell the last run stood in, to know where the next begins
-        private var cellIdentity: Int?
+        /// The cell of a table a block is, where it is one
+        private static func cell(of components: [PresentationIntent.IntentType]) -> Cell? {
+            guard components.count > 2, case .tableCell(let column) = components[0].kind else { return nil }
+            var isHeader = false
+            switch components[1].kind {
+            case .tableHeaderRow: isHeader = true
+            case .tableRow: break
+            default: return nil
+            }
+            guard case .table(let columns) = components[2].kind else { return nil }
+            let alignments: [STTextAlign?] = columns.map {
+                switch $0.alignment {
+                case .center: return .center
+                case .right: return .trailng
+                default: return nil
+                }
+            }
+            return Cell(
+                table: components[2].identity, row: components[1].identity, column: column,
+                isHeader: isHeader, alignments: alignments
+            )
+        }
+
+        /// What a table is set in
+        static let tableStyle = STTableStyle(headerBackgroundColor: STColor(white: 0.5, alpha: 0.12))
 
         /// What an item of a list begins with: its bullet or its number
         private func prefix(of components: [PresentationIntent.IntentType]) -> [STInline] {
@@ -282,7 +306,7 @@ public struct STMarkdownParser: STTextParser, Equatable {
                 inlines[inlines.count - 1] = .text(String(text.dropLast()))
             }
 
-            paragraphs.append((STParagraph(inlines, style: paragraphStyle), boxes))
+            paragraphs.append((STParagraph(inlines, style: paragraphStyle), boxes, cell))
             inlines = []
         }
 
@@ -291,12 +315,38 @@ public struct STMarkdownParser: STTextParser, Equatable {
             return STDocument(blocks: Self.nest(paragraphs[...], depth: 0))
         }
 
+        /// A table of the cells given: a row of each row they stand in, each
+        /// cell in its column, and a column left out an empty cell
+        private static func table(of items: ArraySlice<Item>) -> STTable {
+            var rows = [(id: Int, isHeader: Bool, cells: [Int: STParagraph])]()
+            var alignments = [STTextAlign?]()
+            for item in items {
+                guard let cell = item.cell else { continue }
+                alignments = cell.alignments
+                if rows.last?.id != cell.row {
+                    rows.append((cell.row, cell.isHeader, [:]))
+                }
+                rows[rows.count - 1].cells[cell.column] = item.paragraph
+            }
+            let columnCount = max(alignments.count, rows.map { ($0.cells.keys.max() ?? -1) + 1 }.max() ?? 0)
+            var style = tableStyle
+            style.columns = (0 ..< columnCount).map {
+                STTableColumn(textAlign: $0 < alignments.count ? alignments[$0] : nil)
+            }
+            return STTable(
+                rows: rows.map { row in
+                    STTableRow(cells: (0 ..< columnCount).map { column in
+                        STTableCell(blocks: row.cells[column].map { [.paragraph($0)] } ?? [])
+                    })
+                },
+                style: style,
+                headerRowCount: rows.prefix { $0.isHeader }.count
+            )
+        }
+
         /// Puts the paragraphs that stand in the same box into it, and those
         /// in boxes inside it into those
-        private static func nest(
-            _ paragraphs: ArraySlice<(paragraph: STParagraph, boxes: [(id: Int, style: STBoxStyle)])>,
-            depth: Int
-        ) -> [STBlock] {
+        private static func nest(_ paragraphs: ArraySlice<Item>, depth: Int) -> [STBlock] {
             var blocks = [STBlock]()
             var index = paragraphs.startIndex
             while index < paragraphs.endIndex {
@@ -304,6 +354,16 @@ public struct STMarkdownParser: STTextParser, Equatable {
 
                 // Standing in no box deeper than this
                 guard item.boxes.count > depth else {
+                    // The cells of a table, together
+                    if let cell = item.cell {
+                        var end = index + 1
+                        while end < paragraphs.endIndex, paragraphs[end].cell?.table == cell.table {
+                            end += 1
+                        }
+                        blocks.append(.table(table(of: paragraphs[index ..< end])))
+                        index = end
+                        continue
+                    }
                     blocks.append(.paragraph(item.paragraph))
                     index += 1
                     continue

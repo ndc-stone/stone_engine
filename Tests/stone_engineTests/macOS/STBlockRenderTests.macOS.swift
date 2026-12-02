@@ -62,6 +62,51 @@ final class STBlockRenderTests: STLabelRenderTestCase {
         }
     }
 
+    /// 表：見出しの行、結合したセル、長いセルの折り返し、箱の中の表、Markdown
+    static var tableSample: STDocument {
+        STDocument {
+            STParagraph { "表の前の段落。" }
+            STTable(
+                style: STTableStyle(columns: [STTableColumn(), STTableColumn(textAlign: .center)],
+                                    headerBackgroundColor: .init(white: 0.9, alpha: 1)),
+                headerRowCount: 1
+            ) {
+                STTableRow {
+                    STTableCell { STParagraph { STInline.span(.bold) { "語" } } }
+                    STTableCell { STParagraph { STInline.span(.bold) { "読み" } } }
+                    STTableCell { STParagraph { STInline.span(.bold) { "意味" } } }
+                }
+                STTableRow {
+                    STTableCell("猫", rowSpan: 2)
+                    "ねこ"
+                    "人に飼われる小さな獣。鼠をよく捕る。"
+                }
+                STTableRow { "ネコ"; "片仮名の表記。" }
+                STTableRow {
+                    STTableCell("結合したセル", columnSpan: 3)
+                }
+            }
+            STParagraph(style: STParagraphStyle(spaceBefore: 1)) { "表の後の段落。行送りの格子に乗る。" }
+            STContainer(style: .quotation) {
+                STMarkdownParser().document(from: "| 左 | 中 | 右 |\n|:--|:-:|--:|\n| あ | い | う |").blocks
+            }
+        }
+    }
+
+    func testRenderTableSample() throws {
+        guard let directory = ProcessInfo.processInfo.environment["STYLE_RENDER_OUTPUT"] else { return }
+        for direction in [STDirection.lrTb, .tbRl] {
+            let label = STLabel(frame: direction == .lrTb ? CGRect(x: 0, y: 0, width: 320, height: 560) : CGRect(x: 0, y: 0, width: 640, height: 360))
+            label.fontSize = 18
+            label.lineHeightScale = 1.6
+            label.direction = direction
+            label.document = Self.tableSample
+            label.parseAndLayout()
+            let rep = try render(label)
+            try rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: directory).appendingPathComponent("tables-\(direction).png"))
+        }
+    }
+
     func testRenderFloatSample() throws {
         guard let directory = ProcessInfo.processInfo.environment["STYLE_RENDER_OUTPUT"] else { return }
         for direction in [STDirection.lrTb, .tbRl] {

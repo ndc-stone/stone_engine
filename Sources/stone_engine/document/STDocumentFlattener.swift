@@ -62,6 +62,9 @@ struct STFlatText {
     /// The figures the text runs around, in order
     var floats: [STLayoutFloat] = []
 
+    /// The tables, by `STLayoutBlock.tableId`
+    var tables: [STLayoutTable] = []
+
     /// Whether anything is said beside the text
     var hasTables: Bool {
         !fontScales.isEmpty || !rubies.isEmpty || !styleIds.isEmpty || !links.isEmpty || !attachments.isEmpty
@@ -118,7 +121,15 @@ enum STDocumentFlattener {
         private var blocks = [STLayoutBlock]()
         private var containers = [STBoxStyle]()
         private var floats = [STLayoutFloat]()
+        private var tables = [STLayoutTable]()
         private var isStructured = false
+
+        /// The cell of a table blocks are put down in
+        struct CellRef {
+            var tableId: Int
+            var cellIndex: Int
+            var textAlign: STTextAlign?
+        }
 
         /// The block begun for the figures put down since the last block,
         /// which the next block takes over
@@ -146,27 +157,41 @@ enum STDocumentFlattener {
         }
 
         /// Puts the blocks down one after another, each begun on a line of
-        /// its own, and says where each begins and what it stands in
-        mutating func append(_ blocks: [STBlock], containerIds: [Int]) {
+        /// its own, and says where each begins and what it stands in.
+        ///
+        /// In a cell of a table, every block is set as paragraphs: a box as
+        /// the blocks it holds, a table as the blocks of its cells, a figure
+        /// as a block of its own
+        mutating func append(_ blocks: [STBlock], containerIds: [Int], cell: CellRef? = nil) {
             for block in blocks {
                 switch block {
                 case .paragraph(let paragraph):
-                    beginBlock(style: paragraph.style, containerIds: containerIds, isAttachment: false)
+                    var style = paragraph.style
+                    if let cell = cell, style.textAlign == nil {
+                        style.textAlign = cell.textAlign
+                    }
+                    beginBlock(style: style, containerIds: containerIds, isAttachment: false, cell: cell)
                     append(paragraph.inlines, style: .plain, linkId: -1)
 
                 case .container(let container):
+                    if cell != nil {
+                        append(container.blocks, containerIds: containerIds, cell: cell)
+                        continue
+                    }
                     let id = containers.count
                     containers.append(container.style)
                     isStructured = true
                     append(container.blocks, containerIds: containerIds + [id])
 
                 case .attachment(let attachment):
-                    beginBlock(style: .plain, containerIds: containerIds, isAttachment: true)
-                    isStructured = true
-                    attachments.append((chars.count, attachment))
-                    append([STAttachment.character], fontScale: 1, styleId: 0, linkId: -1)
+                    appendBlockAttachment(attachment, containerIds: containerIds, cell: cell)
 
                 case .float(let float):
+                    if cell != nil {
+                        appendBlockAttachment(float.attachment, containerIds: containerIds, cell: cell)
+                        continue
+                    }
+
                     // Put down at the head of the block after it, which it is
                     // set beside: on no line of its own
                     if floatBlockIndex == nil {
@@ -180,13 +205,93 @@ enum STDocumentFlattener {
                     attachments.append((chars.count, float.attachment))
                     append([STAttachment.character], fontScale: 1, styleId: 0, linkId: -1)
                     self.blocks[self.blocks.count - 1].contentStart = chars.count
+
+                case .table(let table):
+                    if cell != nil {
+                        for row in table.rows {
+                            for tableCell in row.cells {
+                                append(tableCell.blocks, containerIds: containerIds, cell: cell)
+                            }
+                        }
+                        continue
+                    }
+                    appendTable(table, containerIds: containerIds)
                 }
             }
         }
 
+        private mutating func appendBlockAttachment(_ attachment: STAttachment, containerIds: [Int], cell: CellRef?) {
+            beginBlock(style: .plain, containerIds: containerIds, isAttachment: true, cell: cell)
+            isStructured = true
+            attachments.append((chars.count, attachment))
+            append([STAttachment.character], fontScale: 1, styleId: 0, linkId: -1)
+        }
+
+        /// Puts the cells of a table down one after another, each saying
+        /// where in the table it stands: in the first place of its row the
+        /// cells above have left free
+        private mutating func appendTable(_ table: STTable, containerIds: [Int]) {
+            guard !table.rows.isEmpty else { return }
+            isStructured = true
+
+            // A table begins on a line of its own, never beside a figure
+            floatBlockIndex = nil
+
+            let tableId = tables.count
+            tables.append(STLayoutTable(
+                style: table.style, headerRowCount: table.headerRowCount,
+                rowCount: table.rows.count, columnCount: 0, cells: [], containerIds: containerIds
+            ))
+
+            var occupied = [[Bool]](repeating: [], count: table.rows.count)
+            func isOccupied(_ row: Int, _ column: Int) -> Bool {
+                column < occupied[row].count && occupied[row][column]
+            }
+            var cells = [STLayoutCell]()
+            var columnCount = 0
+            for (rowIndex, row) in table.rows.enumerated() {
+                var column = 0
+                for tableCell in row.cells {
+                    while isOccupied(rowIndex, column) { column += 1 }
+                    let rowSpan = max(1, min(tableCell.rowSpan, table.rows.count - rowIndex))
+                    let columnSpan = max(1, tableCell.columnSpan)
+                    for r in rowIndex ..< rowIndex + rowSpan {
+                        if occupied[r].count < column + columnSpan {
+                            occupied[r] += [Bool](repeating: false, count: column + columnSpan - occupied[r].count)
+                        }
+                        for c in column ..< column + columnSpan { occupied[r][c] = true }
+                    }
+                    columnCount = max(columnCount, column + columnSpan)
+
+                    // Its blocks, an empty paragraph where it has none
+                    let ref = CellRef(
+                        tableId: tableId, cellIndex: cells.count,
+                        textAlign: table.style.column(column).textAlign
+                    )
+                    let blockCount = self.blocks.count
+                    if tableCell.blocks.isEmpty {
+                        beginBlock(style: .plain, containerIds: containerIds, isAttachment: false, cell: ref)
+                    }
+                    else {
+                        append(tableCell.blocks, containerIds: containerIds, cell: ref)
+                    }
+                    let start = blockCount < self.blocks.count ? self.blocks[blockCount].charStart : chars.count
+                    cells.append(STLayoutCell(
+                        row: rowIndex, column: column, rowSpan: rowSpan, columnSpan: columnSpan,
+                        charRange: start ..< chars.count, backgroundColor: tableCell.backgroundColor
+                    ))
+                    column += columnSpan
+                }
+            }
+            tables[tableId].cells = cells
+            tables[tableId].columnCount = max(columnCount, 1)
+        }
+
         /// Ends the block before, where there is one, and begins another —
         /// or takes over the one begun for the figures put down before it
-        private mutating func beginBlock(style: STParagraphStyle, containerIds: [Int], isAttachment: Bool) {
+        private mutating func beginBlock(
+            style: STParagraphStyle, containerIds: [Int], isAttachment: Bool, cell: CellRef? = nil
+        ) {
             if style != .plain { isStructured = true }
             if let index = floatBlockIndex {
                 floatBlockIndex = nil
@@ -201,7 +306,8 @@ enum STDocumentFlattener {
             }
             blocks.append(STLayoutBlock(
                 charStart: chars.count, contentStart: chars.count, style: style,
-                containerIds: containerIds, isAttachment: isAttachment
+                containerIds: containerIds, isAttachment: isAttachment,
+                tableId: cell?.tableId ?? -1, cellIndex: cell?.cellIndex ?? -1
             ))
         }
 
@@ -283,7 +389,8 @@ enum STDocumentFlattener {
                 attachments: attachments,
                 blocks: isStructured ? blocks : [],
                 containers: isStructured ? containers : [],
-                floats: floats
+                floats: floats,
+                tables: tables
             )
         }
     }
