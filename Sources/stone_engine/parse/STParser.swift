@@ -506,6 +506,7 @@ public class STParser {
         context.tokens = tokens
         context.rubies = rubies
         context.lineCount = 0
+        context.lineBoxes = []
 
         // Drop our own references, so the context owns the arrays uniquely and the
         // layout can mutate the runs in place without triggering a copy

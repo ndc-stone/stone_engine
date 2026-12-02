@@ -35,6 +35,11 @@ open class STContext {
 
     public var lineCount = 0
 
+    /// The lines, as the layout set them — see `STLineBox`.
+    ///
+    /// Empty until the text is laid out, and emptied when it is parsed again
+    public internal(set) var lineBoxes = [STLineBox]()
+
     // Font
     public let fontManager = STFontManager()
     
@@ -206,6 +211,13 @@ open class STContext {
     }
     
     public func runIndexes(line: Int) -> Range<Int>? {
+        // Take them from the line, once the text is laid out. A line with
+        // nothing on it is said to begin and end past the last run
+        if !lineBoxes.isEmpty {
+            let runIdRange = lineBox(line: line).runIdRange
+            return runIdRange.isEmpty ? runs.count ..< runs.count : runIdRange
+        }
+
         // Find runs at line
         var lower: Int = -1
         var upper: Int = -1
@@ -261,22 +273,60 @@ open class STContext {
     // MARK: - Geometry
     //--------------------------------------------------------------//
     
+    /// A line, by its number.
+    ///
+    /// A line past those the layout set — the one a caret goes to after a
+    /// newline that ends the text, before the text is laid out again — is
+    /// taken to stand a line pitch on from the last of them. Before anything
+    /// has been laid out, every line is
+    public func lineBox(line: Int) -> STLineBox {
+        // For a line the layout set
+        if line >= 0, line < lineBoxes.count {
+            return lineBoxes[line]
+        }
+
+        // For a line past them, on from the nearest of them
+        let emptyRange = runs.count ..< runs.count
+        if let anchorLine = line < 0 ? 0 : lineBoxes.indices.last {
+            let anchor = lineBoxes[anchorLine]
+            return STLineBox(
+                runIdRange: emptyRange,
+                blockStart: anchor.blockStart + CGFloat(line - anchorLine) * adjustLineHeight,
+                blockSize: anchor.blockSize,
+                room: anchor.room
+            )
+        }
+
+        // For nothing laid out
+        let length = direction == .lrTb ? renderSize.width : renderSize.height
+        return STLineBox(
+            runIdRange: emptyRange,
+            blockStart: CGFloat(line) * lineHeight,
+            blockSize: fontSize,
+            room: STLineRoom(start: 0, end: length)
+        )
+    }
+
+    /// The em box at the start of a line, with no length along it
     public func firstRunFrame(line: Int) -> CGRect {
+        // Get the line
+        let lineBox = lineBox(line: line)
+
         // Decide run rect
         var rect: CGRect = .zero
         switch direction {
         case .lrTb:
             rect.size.width = 0
-            rect.size.height = fontSize
-            rect.origin.x = 0
-            rect.origin.y = CGFloat(line) * lineHeight
+            rect.size.height = lineBox.blockSize
+            rect.origin.x = lineBox.room.start
+            rect.origin.y = lineBox.blockStart
         case .tbRl:
-            rect.size.width = fontSize
+            rect.size.width = lineBox.blockSize
             rect.size.height = 0
-            rect.origin.x = renderedSize.width - (CGFloat(line) * lineHeight) - rect.width
-            rect.origin.y = 0
+            rect.origin.x = renderedSize.width - lineBox.blockStart - rect.width
+            rect.origin.y = lineBox.room.start
         }
-        
+
         return rect
     }
     
@@ -307,7 +357,7 @@ open class STContext {
         var cursorFrame: CGRect = .zero
         switch direction {
         case .lrTb:
-            // Cursor y and height are derived from lineHeight (per-line box), not from the
+            // Cursor y is taken from the line box, not from the
             // run's own font metrics. Otherwise the caret inherits the run font's ascent /
             // scale and, e.g., emoji runs (AppleColorEmoji has a larger ascent) would shift
             // the caret up relative to surrounding text. The run frame is only read for x.
@@ -324,7 +374,7 @@ open class STContext {
                 cursorFrame.size.width = Self.cursorWide
                 cursorFrame.size.height = fontSize
                 cursorFrame.origin.x = runFrame.minX - cursorFrame.width * 0.5
-                cursorFrame.origin.y = CGFloat(line) * lineHeight
+                cursorFrame.origin.y = lineBox(line: line).blockStart
             }
             else {
                 // For new line
@@ -334,7 +384,7 @@ open class STContext {
                     cursorFrame.size.width = Self.cursorWide
                     cursorFrame.size.height = fontSize
                     cursorFrame.origin.x = runFrame.maxX - cursorFrame.width * 0.5
-                    cursorFrame.origin.y = CGFloat(line) * lineHeight
+                    cursorFrame.origin.y = lineBox(line: line).blockStart
                 }
                 // For other
                 else {
@@ -343,7 +393,7 @@ open class STContext {
                     cursorFrame.size.width = Self.cursorWide
                     cursorFrame.size.height = fontSize
                     cursorFrame.origin.x = runFrame.maxX - cursorFrame.width * 0.5
-                    cursorFrame.origin.y = CGFloat(line) * lineHeight
+                    cursorFrame.origin.y = lineBox(line: line).blockStart
                 }
             }
         case .tbRl:
