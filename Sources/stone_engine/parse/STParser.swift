@@ -497,6 +497,15 @@ public class STParser {
             }
         }
 
+        // Say which attachments are blocks of their own
+        var isBlockAttachmentChar = [Bool]()
+        for block in flat.blocks where block.isAttachment && block.charStart < charCount {
+            if isBlockAttachmentChar.isEmpty {
+                isBlockAttachmentChar = [Bool](repeating: false, count: charCount)
+            }
+            isBlockAttachmentChar[block.charStart] = true
+        }
+
         // Build runs, tokens and the characters in run order
         var runChars = [Character]()
         runChars.reserveCapacity(charCount)
@@ -519,6 +528,7 @@ public class STParser {
                 }
                 if isRubyTextChar[index] { flags.insert(.rubyText) }
                 if !isAttachmentChar.isEmpty && isAttachmentChar[index] { flags.insert(.attachment) }
+                if !isBlockAttachmentChar.isEmpty && isBlockAttachmentChar[index] { flags.insert(.blockAttachment) }
 
                 runs.append(STRun(
                     tokenId: tokenId,
@@ -551,6 +561,9 @@ public class STParser {
         context.styles = flat.styles
         context.links = flat.links.map { STLinkRange(runIdRange: $0.charRange, link: $0.link) }
         context.attachments = flat.attachments.map { STAttachmentRun(runId: $0.charIndex, attachment: $0.attachment) }
+        context.blocks = flat.blocks
+        context.containers = flat.containers
+        context.blockBoxes = []
         context.lineCount = 0
         context.lineBoxes = []
 

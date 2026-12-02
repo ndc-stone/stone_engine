@@ -69,11 +69,39 @@ public enum STBlock: Hashable {
     /// Text set in lines
     case paragraph(STParagraph)
 
+    /// Blocks set in a box of their own: a quotation, a note
+    case container(STContainer)
+
+    /// An image or a view set between the paragraphs, on lines of its own.
+    ///
+    /// Set in the middle of the room along the line, and across the lines on
+    /// as many line pitches as it needs, so that the lines after it stay on
+    /// the pitch
+    case attachment(STAttachment)
+
     /// The text of the block, as it is read
     public var plainText: String {
         switch self {
         case .paragraph(let paragraph): return paragraph.plainText
+        case .container(let container): return container.blocks.map(\.plainText).joined(separator: "\n")
+        case .attachment: return String(STAttachment.character)
         }
+    }
+}
+
+/// Blocks set in a box
+public struct STContainer: Hashable {
+    public var blocks: [STBlock]
+    public var style: STBoxStyle
+
+    public init(style: STBoxStyle, blocks: [STBlock]) {
+        self.style = style
+        self.blocks = blocks
+    }
+
+    public init(style: STBoxStyle, @STDocumentBuilder _ content: () -> [STBlock]) {
+        self.style = style
+        self.blocks = content()
     }
 }
 
@@ -82,12 +110,17 @@ public struct STParagraph: Hashable {
     /// What is set in it, in order
     public var inlines: [STInline]
 
-    public init(_ inlines: [STInline] = []) {
+    /// How it is set in its room
+    public var style: STParagraphStyle
+
+    public init(_ inlines: [STInline] = [], style: STParagraphStyle = .plain) {
         self.inlines = inlines
+        self.style = style
     }
 
-    public init(@STInlineBuilder _ content: () -> [STInline]) {
+    public init(style: STParagraphStyle = .plain, @STInlineBuilder _ content: () -> [STInline]) {
         self.inlines = content()
+        self.style = style
     }
 
     /// The text of the paragraph, as it is read
@@ -236,6 +269,14 @@ public enum STDocumentBuilder {
 
     public static func buildExpression(_ block: STBlock) -> [STBlock] {
         [block]
+    }
+
+    public static func buildExpression(_ container: STContainer) -> [STBlock] {
+        [.container(container)]
+    }
+
+    public static func buildExpression(_ attachment: STAttachment) -> [STBlock] {
+        [.attachment(attachment)]
     }
 
     public static func buildExpression(_ blocks: [STBlock]) -> [STBlock] {

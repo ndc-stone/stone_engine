@@ -241,6 +241,41 @@ struct STDecorations {
         a.insetBy(dx: -1, dy: -1).intersects(b)
     }
 
+    /// Draws the boxes round the blocks: each one's colour, then its border
+    /// inside its edges, the outer boxes before those inside them
+    static func drawBlockBoxes(_ boxes: [STBlockBox], direction: STDirection, in cgContext: CGContext, dirtyRect: CGRect) {
+        guard !boxes.isEmpty else { return }
+        cgContext.saveGState()
+        for box in boxes where box.rect.intersects(dirtyRect) {
+            let style = box.style
+            if let backgroundColor = style.backgroundColor {
+                cgContext.setFillColor(backgroundColor.cgColor)
+                cgContext.fill(box.rect)
+            }
+
+            // The border, a band inside each edge asked for. Start and end go
+            // along the lines, before and after across them
+            guard let borderColor = style.borderColor, style.borderWidth > 0 else { continue }
+            cgContext.setFillColor(borderColor.cgColor)
+            let rect = box.rect
+            let width = min(style.borderWidth, rect.width * 0.5, rect.height * 0.5)
+            let isVertical = direction == .tbRl
+            let start = isVertical ? CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: width)
+                : CGRect(x: rect.minX, y: rect.minY, width: width, height: rect.height)
+            let end = isVertical ? CGRect(x: rect.minX, y: rect.maxY - width, width: rect.width, height: width)
+                : CGRect(x: rect.maxX - width, y: rect.minY, width: width, height: rect.height)
+            let before = isVertical ? CGRect(x: rect.maxX - width, y: rect.minY, width: width, height: rect.height)
+                : CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: width)
+            let after = isVertical ? CGRect(x: rect.minX, y: rect.minY, width: width, height: rect.height)
+                : CGRect(x: rect.minX, y: rect.maxY - width, width: rect.width, height: width)
+            if style.borderEdges.contains(.start) { cgContext.fill(start) }
+            if style.borderEdges.contains(.end) { cgContext.fill(end) }
+            if style.borderEdges.contains(.before) { cgContext.fill(before) }
+            if style.borderEdges.contains(.after) { cgContext.fill(after) }
+        }
+        cgContext.restoreGState()
+    }
+
     /// Lays a highlight under the rectangles given, with its corners rounded
     static func drawHighlight(_ rects: [CGRect], color: CGColor, in cgContext: CGContext) {
         cgContext.saveGState()

@@ -16,11 +16,12 @@ import Foundation
 /// italic to go to here: it is marked with sesame dots beside the characters,
 /// which is how Japanese marks it. Strong emphasis is bold.
 ///
-/// Every block is a paragraph for now. A heading is a paragraph in bold, an
-/// item of a list is a paragraph begun with its bullet or its number, and a
-/// row of a table is a paragraph with its cells set apart by an ideographic
-/// space. They are to be set as blocks of their own as the layout learns to
-/// set them.
+/// A heading is a paragraph in bold. An item of a list is a paragraph begun
+/// with its bullet or its number, set in by an em for each list it stands in,
+/// and an item with a bullet hangs it out in front of its lines. A quotation
+/// and a block of code are set in boxes of their own. A row of a table is a
+/// paragraph with its cells set apart by an ideographic space, until the
+/// layout learns to set tables.
 ///
 /// A line break that Markdown reads as a space — a line of the source that
 /// simply goes on — is left out where it falls between Japanese characters,
@@ -137,7 +138,11 @@ public struct STMarkdownParser: STTextParser, Equatable {
     private struct Builder {
         let parser: STMarkdownParser
 
-        private var blocks = [STBlock]()
+        /// The paragraphs, each with the boxes it stands in, outermost first
+        private var paragraphs = [(paragraph: STParagraph, boxes: [(id: Int, style: STBoxStyle)])]()
+        private var paragraphStyle = STParagraphStyle.plain
+        private var boxes = [(id: Int, style: STBoxStyle)]()
+        private var isCode = false
         private var inlines = [STInline]()
         private var blockIdentity: Int?
         private var hasBlock = false
@@ -182,28 +187,54 @@ public struct STMarkdownParser: STTextParser, Equatable {
             blockIdentity = identity
             cellIdentity = cell
             isHeading = components.contains { if case .header = $0.kind { return true }; return false }
+            paragraphStyle = style(of: components)
+            boxes = components.reversed().compactMap { component in
+                switch component.kind {
+                case .blockQuote: return (component.identity, STBoxStyle.quotation)
+                case .codeBlock: return (component.identity, Self.codeStyle)
+                default: return nil
+                }
+            }
+            isCode = components.contains { if case .codeBlock = $0.kind { return true }; return false }
             appendRaw(prefix(of: components))
+        }
+
+        /// What a block of code is set in
+        static let codeStyle = STBoxStyle(
+            startPadding: 0.5, endPadding: 0.5,
+            backgroundColor: STColor(white: 0.5, alpha: 0.12)
+        )
+
+        /// How deep in lists a block stands
+        private func listDepth(of components: [PresentationIntent.IntentType]) -> Int {
+            components.filter { if case .listItem = $0.kind { return true }; return false }.count
+        }
+
+        /// How an item of a list is set: in by an em for each list it stands
+        /// in, and with its bullet hung out in front of its lines
+        private func style(of components: [PresentationIntent.IntentType]) -> STParagraphStyle {
+            let depth = listDepth(of: components)
+            guard depth > 0 else { return .plain }
+            let isOrdered = components.contains { if case .orderedList = $0.kind { return true }; return false }
+            return isOrdered
+                ? STParagraphStyle(startIndent: CGFloat(depth - 1))
+                : STParagraphStyle(firstLineIndent: -1, startIndent: CGFloat(depth))
         }
 
         // The cell the last run stood in, to know where the next begins
         private var cellIdentity: Int?
 
-        /// What an item of a list begins with: its bullet or its number, set in
-        /// by an ideographic space for each list it stands in beyond the first
+        /// What an item of a list begins with: its bullet or its number
         private func prefix(of components: [PresentationIntent.IntentType]) -> [STInline] {
             guard let itemIndex = components.firstIndex(where: { if case .listItem = $0.kind { return true }; return false }),
                   case .listItem(let ordinal) = components[itemIndex].kind,
                   itemIndex + 1 < components.count
             else { return [] }
 
-            // How deep the list is
-            let depth = components.filter { if case .listItem = $0.kind { return true }; return false }.count
-            let indent = String(repeating: "\u{3000}", count: max(depth - 1, 0))
-
             // Its bullet or its number
             switch components[itemIndex + 1].kind {
-            case .orderedList: return [.text("\(indent)\(ordinal). ")]
-            default: return [.text("\(indent)・")]
+            case .orderedList: return [.text("\(ordinal). ")]
+            default: return [.text("・")]
             }
         }
 
@@ -244,13 +275,52 @@ public struct STMarkdownParser: STTextParser, Equatable {
         private mutating func flushParagraph() {
             flushLink()
             guard hasBlock else { return }
-            blocks.append(.paragraph(STParagraph(inlines)))
+
+            // A block of code ends with the end of its last line, which is no
+            // line of its own
+            if isCode, case .text(let text)? = inlines.last, text.hasSuffix("\n") {
+                inlines[inlines.count - 1] = .text(String(text.dropLast()))
+            }
+
+            paragraphs.append((STParagraph(inlines, style: paragraphStyle), boxes))
             inlines = []
         }
 
         mutating func finish() -> STDocument {
             flushParagraph()
-            return STDocument(blocks: blocks)
+            return STDocument(blocks: Self.nest(paragraphs[...], depth: 0))
+        }
+
+        /// Puts the paragraphs that stand in the same box into it, and those
+        /// in boxes inside it into those
+        private static func nest(
+            _ paragraphs: ArraySlice<(paragraph: STParagraph, boxes: [(id: Int, style: STBoxStyle)])>,
+            depth: Int
+        ) -> [STBlock] {
+            var blocks = [STBlock]()
+            var index = paragraphs.startIndex
+            while index < paragraphs.endIndex {
+                let item = paragraphs[index]
+
+                // Standing in no box deeper than this
+                guard item.boxes.count > depth else {
+                    blocks.append(.paragraph(item.paragraph))
+                    index += 1
+                    continue
+                }
+
+                // Gather those in the same box
+                let box = item.boxes[depth]
+                var end = index + 1
+                while end < paragraphs.endIndex,
+                      paragraphs[end].boxes.count > depth,
+                      paragraphs[end].boxes[depth].id == box.id {
+                    end += 1
+                }
+                blocks.append(.container(STContainer(style: box.style, blocks: nest(paragraphs[index ..< end], depth: depth + 1))))
+                index = end
+            }
+            return blocks
         }
     }
 }

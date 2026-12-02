@@ -41,6 +41,48 @@ public class STLayout {
     /// The lines as they are being set: the runs on each and its room
     private var lineBoxes = [STLineBox]()
 
+    /// How many line pitches were left empty before each line, all told, and
+    /// after the last one: the space after a block set on lines of its own,
+    /// and the boxes closed at the end of the text
+    private var lineSkips = [Int]()
+    private var trailingSkip = 0
+
+    /// How each line is aligned in its room
+    private var lineAligns = [STTextAlign]()
+
+    /// The boxes round the blocks, across the lines as the layout counts
+    /// them — where a line's em box begins at its `blockStart` — and along
+    /// them as the room is
+    private struct PendingBox {
+        var containerId: Int
+        var depth: Int
+        var blockStart: CGFloat
+        var blockEnd: CGFloat
+        var inlineStart: CGFloat
+        var inlineEnd: CGFloat
+        var firstLine: Int
+        var lastLine: Int
+    }
+    private var pendingBoxes = [PendingBox]()
+
+    /// How far the block of lines was moved across, once laid out
+    private var blockShift: CGFloat = 0
+
+    /// How many line pitches the lines shown take, the pitches left empty
+    /// among them included
+    private var shownBlockLines: Int {
+        let shown = shownLineCount
+        guard shown > 0, !lineSkips.isEmpty else { return shown }
+        let skips = lineSkips[min(shown, lineSkips.count) - 1]
+        let isAllShown = shown >= context.lineCount
+        return shown + skips + (isAllShown ? trailingSkip : 0)
+    }
+
+    /// How many line pitches all the lines take
+    private var totalBlockLines: Int {
+        context.lineCount + (lineSkips.last ?? 0) + trailingSkip
+    }
+
     private var isVertical: Bool { context.direction == .tbRl }
 
     /// How many of the lines laid out are drawn — all of them, unless the
@@ -101,6 +143,200 @@ public class STLayout {
     }
 
     //--------------------------------------------------------------//
+    // MARK: - Block
+    //--------------------------------------------------------------//
+
+    /// Sets the paragraphs into lines, each in the room its block is set in,
+    /// with the lines left empty between the blocks and the boxes round them.
+    ///
+    /// What goes across the lines is counted in whole lines. A space before
+    /// or after a block is laid against the one beside it, the larger of the
+    /// two being left, but not across the edge of a box: what is inside a box
+    /// stays inside it. A space at the very beginning or the very end of the
+    /// text is left out, as there is nothing for it to keep apart
+    private func layoutBlocks(with layouter: STParagraphLayouter, room: STLineRoom) {
+        let blocks = context.blocks
+        let containers = context.containers
+        let em = context.adjustFontSize
+        let pitch = context.adjustLineHeight
+        let gap = pitch - em
+
+        var blockIndex = -1
+        var previous: STLayoutBlock?
+        var openContainers = [Int]()
+        var openBoxes = [Int: PendingBox]()
+        var pendingSpace = 0
+        var attachmentSkip = 0
+        var isAtStart = true
+
+        // How far in from either end of the room the blocks inside a run of
+        // boxes are set, and the boxes themselves
+        func inset(of containerIds: [Int]) -> (start: CGFloat, end: CGFloat) {
+            var inset: (start: CGFloat, end: CGFloat) = (0, 0)
+            for id in containerIds {
+                let style = containers[id]
+                inset.start += (style.startMargin + style.startPadding) * em
+                inset.end += (style.endMargin + style.endPadding) * em
+            }
+            return inset
+        }
+
+        // Where the next line would begin, the lines to be skipped counted in
+        func cursor(_ skip: Int) -> CGFloat {
+            layouter.nextLineBlock + CGFloat(skip) * pitch
+        }
+
+        // Closes the boxes from the one given inwards
+        func closeBoxes(downTo count: Int, skip: inout Int, lastLine: Int) {
+            while openContainers.count > count {
+                let id = openContainers.removeLast()
+                let style = containers[id]
+
+                // What is left inside it stays inside it
+                skip += pendingSpace + style.paddingAfter
+                pendingSpace = style.spaceAfter
+                if var box = openBoxes.removeValue(forKey: id) {
+                    box.blockEnd = cursor(skip) - gap * 0.5
+                    box.lastLine = lastLine
+                    pendingBoxes.append(box)
+                }
+            }
+        }
+
+        for runIdRange in paragraphRanges() {
+            // Find the block the paragraph stands in
+            var isBlockStart = false
+            while blockIndex + 1 < blocks.count, blocks[blockIndex + 1].charStart <= runIdRange.lowerBound {
+                blockIndex += 1
+                isBlockStart = true
+            }
+
+            // Begin the block
+            if isBlockStart, blockIndex >= 0 {
+                let block = blocks[blockIndex]
+                var skip = attachmentSkip
+                attachmentSkip = 0
+
+                // Lay the space after the block before against this one
+                if let previous = previous {
+                    pendingSpace = max(pendingSpace, previous.style.spaceAfter)
+                }
+
+                // Leave the boxes it does not stand in
+                var common = 0
+                while common < openContainers.count, common < block.containerIds.count,
+                      openContainers[common] == block.containerIds[common] {
+                    common += 1
+                }
+                closeBoxes(downTo: common, skip: &skip, lastLine: context.lineCount - 1)
+
+                // Go into the boxes it stands in
+                for (depth, id) in block.containerIds.enumerated().dropFirst(common) {
+                    let style = containers[id]
+                    pendingSpace = max(pendingSpace, style.spaceBefore)
+                    skip += isAtStart ? 0 : pendingSpace
+                    pendingSpace = 0
+                    isAtStart = false
+
+                    let outer = inset(of: Array(block.containerIds.prefix(depth)))
+                    openBoxes[id] = PendingBox(
+                        containerId: id,
+                        depth: depth,
+                        blockStart: cursor(skip) - gap * 0.5,
+                        blockEnd: 0,
+                        inlineStart: room.start + outer.start + style.startMargin * em,
+                        inlineEnd: room.end - outer.end - style.endMargin * em,
+                        firstLine: context.lineCount,
+                        lastLine: context.lineCount
+                    )
+                    openContainers.append(id)
+                    skip += style.paddingBefore
+                }
+
+                // And the space before the block itself
+                pendingSpace = max(pendingSpace, block.style.spaceBefore)
+                skip += isAtStart ? 0 : pendingSpace
+                pendingSpace = 0
+                isAtStart = false
+
+                // Begin it
+                let containerInset = inset(of: block.containerIds)
+                layouter.beginParagraph(
+                    roomInset: (
+                        containerInset.start + block.style.startIndent * em,
+                        containerInset.end + block.style.endIndent * em
+                    ),
+                    firstLineIndent: block.style.firstLineIndent * em,
+                    textAlign: block.style.textAlign ?? context.textAlign,
+                    skipLines: skip
+                )
+
+                // A block set on lines of its own takes as many more as it
+                // reaches over
+                if block.isAttachment, block.charStart < context.runs.count {
+                    let size = context.runs[block.charStart].advance
+                    let length = isVertical ? size.width : size.height
+                    attachmentSkip = Int(ceil(max(length - em, 0) / pitch - 0.0001))
+                }
+                previous = block
+            }
+
+            layouter.layout(runIdRange: runIdRange)
+        }
+
+        // Close what is left open at the end
+        var skip = attachmentSkip
+        pendingSpace = 0
+        closeBoxes(downTo: 0, skip: &skip, lastLine: context.lineCount)
+        trailingSkip = skip
+    }
+
+    /// Puts the boxes round the blocks where the lines they hold came to be,
+    /// leaving out those that draw nothing and those whose lines are not shown
+    private func makeBlockBoxes() {
+        guard !pendingBoxes.isEmpty else {
+            context.blockBoxes = []
+            return
+        }
+
+        let em = context.adjustFontSize
+        let shownLines = shownLineCount
+        var boxes = [STBlockBox]()
+        for box in pendingBoxes.sorted(by: { ($0.depth, $0.firstLine) < ($1.depth, $1.firstLine) }) {
+            let style = context.containers[box.containerId]
+            guard style.isDrawn, box.firstLine < shownLines else { continue }
+
+            // Down to the last line shown, where it goes on past it
+            var blockEnd = box.blockEnd
+            if box.lastLine >= shownLines, shownLines - 1 < lineSkips.count, shownLines > 0 {
+                let lastShown = shownLines - 1
+                let pitch = context.adjustLineHeight
+                blockEnd = CGFloat(lastShown + lineSkips[lastShown]) * pitch + em + (pitch - em) * 0.5
+            }
+
+            let rect: CGRect
+            switch context.direction {
+            case .lrTb:
+                rect = CGRect(
+                    x: box.inlineStart,
+                    y: box.blockStart - emAscent + blockShift,
+                    width: box.inlineEnd - box.inlineStart,
+                    height: blockEnd - box.blockStart
+                )
+            case .tbRl:
+                rect = CGRect(
+                    x: -blockEnd + em + blockShift,
+                    y: box.inlineStart,
+                    width: blockEnd - box.blockStart,
+                    height: box.inlineEnd - box.inlineStart
+                )
+            }
+            boxes.append(STBlockBox(rect: rect, style: style, depth: box.depth, lineRange: box.firstLine ..< box.lastLine + 1))
+        }
+        context.blockBoxes = boxes
+    }
+
+    //--------------------------------------------------------------//
     // MARK: - Line box
     //--------------------------------------------------------------//
 
@@ -136,7 +372,7 @@ public class STLayout {
             let runIdRange = lowers[line] == -1 ? runCount ..< runCount : lowers[line] ..< uppers[line] + 1
             boxes.append(STLineBox(
                 runIdRange: runIdRange,
-                blockStart: CGFloat(line) * pitch,
+                blockStart: CGFloat(line + (line < lineSkips.count ? lineSkips[line] : 0)) * pitch,
                 blockSize: emSize,
                 room: line < rooms.count ? rooms[line] : fallbackRoom
             ))
@@ -163,7 +399,7 @@ public class STLayout {
 
         // The grid the lines sit on
         let gridTop = -emAscent
-        let gridBottom = gridTop + lineHeight * CGFloat(context.lineCount)
+        let gridBottom = gridTop + lineHeight * CGFloat(totalBlockLines)
 
         // How far the glyphs actually reach. A font whose ascent is taller than
         // the one the grid is measured from would otherwise be cut at the top, so
@@ -179,6 +415,12 @@ public class STLayout {
             inkBottom = max(inkBottom, run.frame.maxY)
         }
 
+        // And how far the boxes round the blocks reach
+        for box in pendingBoxes {
+            inkTop = min(inkTop, box.blockStart - emAscent)
+            inkBottom = max(inkBottom, box.blockEnd - emAscent)
+        }
+
         let blockTop = min(gridTop, inkTop)
         let blockBottom = max(gridBottom, inkBottom == -CGFloat.greatestFiniteMagnitude ? gridBottom : inkBottom)
         let blockHeight = blockBottom - blockTop
@@ -190,6 +432,7 @@ public class STLayout {
         case .middle: dy = -blockTop + (renderHeight - blockHeight) * 0.5
         case .end: dy = renderHeight - blockBottom
         }
+        blockShift = dy
 
         // Walk the runs in place. Going through context.runs for every element
         // costs a uniqueness check and a bounds check on each access.
@@ -264,8 +507,10 @@ public class STLayout {
         let diff = min(room.end, renderLength) - room.start - total
         let gap = diff / CGFloat(max(tokenCount - 1, 1))
 
-        // Switch by text align
-        switch context.textAlign {
+        // Switch by text align: the paragraph's, where it was given one
+        let line = context.runs[runIdRange.lowerBound].line
+        let textAlign = line >= 0 && line < lineAligns.count ? lineAligns[line] : context.textAlign
+        switch textAlign {
         case .leading:
             // Do nothing
             break
@@ -353,7 +598,10 @@ public class STLayout {
         }
 
         // Set rendered size
-        let height = max(context.lineHeight * CGFloat(shownLineCount), maxY)
+        for box in context.blockBoxes {
+            maxY = max(maxY, box.rect.maxY)
+        }
+        let height = max(context.lineHeight * CGFloat(shownBlockLines), maxY)
         context.renderedSize = .init(width: maxX, height: height)
     }
 
@@ -429,6 +677,7 @@ public class STLayout {
         // Post layout
         shiftPositionLrTb()
         alignText()
+        makeBlockBoxes()
         updateRenderedSizeLrTb()
         updateVisibility()
     }
@@ -436,11 +685,17 @@ public class STLayout {
     private func shiftPositionTbRl() {
         // Hoist everything read from the context
         let lastLine = context.lineCount - 1
+        let pitch = context.adjustLineHeight
+        let pendingBoxes = self.pendingBoxes
+        let trailingSkip = self.trailingSkip
+        let totalBlockLines = self.totalBlockLines
         let renderWidth = context.renderSize.width
         let adjustFontSize = context.adjustFontSize
         let directionAlign = context.directionAlign
 
         // Walk the runs in place
+        var shift: CGFloat = 0
+        defer { blockShift = shift }
         context.runs.withUnsafeMutableBufferPointer { runs in
             // Decide min x and max x
             var minX: CGFloat = .greatestFiniteMagnitude
@@ -453,6 +708,16 @@ public class STLayout {
                 maxX = max(maxX, runs[i].frame.maxX)
                 guard runs[i].line == 0 else { break }
             }
+
+            // And how far the boxes round the blocks reach, and the lines
+            // left empty after the last
+            for box in pendingBoxes {
+                maxX = max(maxX, -box.blockStart + adjustFontSize)
+                minX = min(minX, -box.blockEnd + adjustFontSize)
+            }
+            if trailingSkip > 0 {
+                minX = min(minX, -CGFloat(totalBlockLines - 1) * pitch)
+            }
             guard minX < .greatestFiniteMagnitude && maxX > .greatestFiniteMagnitude * -1 else { return }
 
             // Decide dx
@@ -462,6 +727,7 @@ public class STLayout {
             case .middle: dx = renderWidth - adjustFontSize - (renderWidth - (maxX - minX)) * 0.5
             case .end: dx = -minX
             }
+            shift = dx
 
             // Shift x
             for i in 0 ..< runs.count {
@@ -510,11 +776,15 @@ public class STLayout {
         }
 
         // Set rendered size
+        for box in context.blockBoxes {
+            minX = min(minX, box.rect.minX)
+            maxX = max(maxX, box.rect.maxX)
+        }
         if minX < .greatestFiniteMagnitude && maxX > 0 {
-            context.renderedSize.width = max(context.lineHeight * CGFloat(shownLineCount), maxX - minX)
+            context.renderedSize.width = max(context.lineHeight * CGFloat(shownBlockLines), maxX - minX)
         }
         else {
-            context.renderedSize.width = context.lineHeight * CGFloat(shownLineCount)
+            context.renderedSize.width = context.lineHeight * CGFloat(shownBlockLines)
         }
         if minY < .greatestFiniteMagnitude && maxY > 0 {
             context.renderedSize.height = maxY - minY
@@ -529,6 +799,7 @@ public class STLayout {
         shiftPositionTbRl()
         applyTateChuYokoTbRl()
         alignText()
+        makeBlockBoxes()
         updateRenderedSizeTbRl()
         updateVisibility()
     }
@@ -807,10 +1078,19 @@ public class STLayout {
             emAscent: emAscent,
             lineRoom: { _, _, _ in room }
         )
-        for runIdRange in paragraphRanges() {
-            paragraphLayouter.layout(runIdRange: runIdRange)
+        pendingBoxes = []
+        trailingSkip = 0
+        if context.blocks.isEmpty {
+            for runIdRange in paragraphRanges() {
+                paragraphLayouter.layout(runIdRange: runIdRange)
+            }
+        }
+        else {
+            layoutBlocks(with: paragraphLayouter, room: room)
         }
         hangingOverhang = paragraphLayouter.hangingOverhang
+        lineSkips = paragraphLayouter.lineSkips
+        lineAligns = paragraphLayouter.lineAligns
 
         // Increment line count
         context.lineCount += 1

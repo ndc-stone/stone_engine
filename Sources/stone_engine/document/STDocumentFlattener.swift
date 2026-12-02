@@ -52,9 +52,17 @@ struct STFlatText {
     /// The attachments, each with the character it stands as
     var attachments: [(charIndex: Int, attachment: STAttachment)] = []
 
+    /// The blocks, each by the character it begins at, where any of them is
+    /// set otherwise than a plain paragraph is. Empty where none is
+    var blocks: [STLayoutBlock] = []
+
+    /// The boxes the blocks stand in, by `STLayoutBlock.containerIds`
+    var containers: [STBoxStyle] = []
+
     /// Whether anything is said beside the text
     var hasTables: Bool {
         !fontScales.isEmpty || !rubies.isEmpty || !styleIds.isEmpty || !links.isEmpty || !attachments.isEmpty
+            || !blocks.isEmpty
     }
 }
 
@@ -87,19 +95,7 @@ extension STFlatText {
 enum STDocumentFlattener {
     static func flatten(_ document: STDocument, readingFontScale: CGFloat, linkStyle: STStyle = .plain) -> STFlatText {
         var flattener = Flattener(readingFontScale: readingFontScale, linkStyle: linkStyle)
-        for (index, block) in document.blocks.enumerated() {
-            // End the paragraph before
-            if index > 0 {
-                flattener.append(["\n"], fontScale: 1, styleId: 0, linkId: -1)
-            }
-
-            // Switch by block
-            switch block {
-            case .paragraph(let paragraph):
-                flattener.append(paragraph.inlines, style: .plain, linkId: -1)
-            }
-        }
-
+        flattener.append(document.blocks, containerIds: [])
         return flattener.result()
     }
 
@@ -116,6 +112,9 @@ enum STDocumentFlattener {
         private var styleIdsByStyle: [STStyle: Int] = [.plain: 0]
         private var links = [STLink]()
         private var attachments = [(charIndex: Int, attachment: STAttachment)]()
+        private var blocks = [STLayoutBlock]()
+        private var containers = [STBoxStyle]()
+        private var isStructured = false
 
         init(readingFontScale: CGFloat, linkStyle: STStyle) {
             self.readingFontScale = readingFontScale
@@ -136,6 +135,41 @@ enum STDocumentFlattener {
             fontScales.append(contentsOf: repeatElement(fontScale, count: newChars.count))
             styleIds.append(contentsOf: repeatElement(styleId, count: newChars.count))
             linkIds.append(contentsOf: repeatElement(linkId, count: newChars.count))
+        }
+
+        /// Puts the blocks down one after another, each begun on a line of
+        /// its own, and says where each begins and what it stands in
+        mutating func append(_ blocks: [STBlock], containerIds: [Int]) {
+            for block in blocks {
+                switch block {
+                case .paragraph(let paragraph):
+                    beginBlock(style: paragraph.style, containerIds: containerIds, isAttachment: false)
+                    append(paragraph.inlines, style: .plain, linkId: -1)
+
+                case .container(let container):
+                    let id = containers.count
+                    containers.append(container.style)
+                    isStructured = true
+                    append(container.blocks, containerIds: containerIds + [id])
+
+                case .attachment(let attachment):
+                    beginBlock(style: .plain, containerIds: containerIds, isAttachment: true)
+                    isStructured = true
+                    attachments.append((chars.count, attachment))
+                    append([STAttachment.character], fontScale: 1, styleId: 0, linkId: -1)
+                }
+            }
+        }
+
+        /// Ends the block before, where there is one, and begins another
+        private mutating func beginBlock(style: STParagraphStyle, containerIds: [Int], isAttachment: Bool) {
+            if !blocks.isEmpty {
+                append(["\n"], fontScale: 1, styleId: 0, linkId: -1)
+            }
+            blocks.append(STLayoutBlock(
+                charStart: chars.count, style: style, containerIds: containerIds, isAttachment: isAttachment
+            ))
+            if style != .plain { isStructured = true }
         }
 
         mutating func append(_ inlines: [STInline], style: STStyle, linkId: Int) {
@@ -213,7 +247,9 @@ enum STDocumentFlattener {
                 styles: styles,
                 styleIds: isStyled ? styleIds : [],
                 links: linkRanges,
-                attachments: attachments
+                attachments: attachments,
+                blocks: isStructured ? blocks : [],
+                containers: isStructured ? containers : []
             )
         }
     }

@@ -42,6 +42,17 @@ open class STContext {
     /// The links in the text, in order. Empty for a text with none
     public internal(set) var links = [STLinkRange]()
 
+    /// The blocks of the text, where any is set otherwise than a plain
+    /// paragraph is. Empty for a text with none
+    var blocks = [STLayoutBlock]()
+
+    /// The boxes blocks stand in
+    var containers = [STBoxStyle]()
+
+    /// The boxes drawn round blocks, as they were laid out. Only those that
+    /// draw anything, outermost first
+    public internal(set) var blockBoxes = [STBlockBox]()
+
     /// The images and views set among the characters, in order. Empty for a
     /// text with none
     public internal(set) var attachments = [STAttachmentRun]()

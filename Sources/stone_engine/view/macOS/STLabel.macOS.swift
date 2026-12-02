@@ -1369,6 +1369,9 @@ open class STLabel: NSView {
         let cgContext = decorations.isEmpty ? nil : NSGraphicsContext.current?.cgContext
 
         // Draw
+        if !context.blockBoxes.isEmpty, let boxContext = NSGraphicsContext.current?.cgContext {
+            STDecorations.drawBlockBoxes(context.blockBoxes, direction: direction, in: boxContext, dirtyRect: dirtyRect)
+        }
         if let cgContext = cgContext {
             decorations.drawBackgrounds(in: cgContext, dirtyRect: decorationRect, isShown: isShown)
         }

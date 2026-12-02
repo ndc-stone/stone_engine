@@ -44,6 +44,23 @@ final class STParagraphLayouter {
     /// The room each line was given, by line
     private(set) var rooms = [STLineRoom]()
 
+    /// How many line pitches were left empty before each line, all told:
+    /// the line is set that many pitches further on than its number says
+    private(set) var lineSkips = [Int]()
+
+    /// How each line is aligned in its room
+    private(set) var lineAligns = [STTextAlign]()
+
+    /// How many line pitches have been left empty so far
+    private(set) var skippedLines = 0
+
+    /// How the paragraph being set is set in its room: how far in from
+    /// either end, and how much further its first line begins
+    private var roomInset: (start: CGFloat, end: CGFloat) = (0, 0)
+    private var firstLineIndent: CGFloat = 0
+    private var textAlign: STTextAlign
+    private var isAtParagraphStart = false
+
     /// How far a punctuation mark hung at the end of a line reaches past it,
     /// for the fixed width layout. Zero when nothing hangs
     private(set) var hangingOverhang: CGFloat = 0
@@ -80,6 +97,7 @@ final class STParagraphLayouter {
         self.emAscent = emAscent
         self.lineRoom = lineRoom
         self.isVertical = context.direction == .tbRl
+        self.textAlign = context.textAlign
 
         // Begin the first line
         beginLine()
@@ -176,14 +194,49 @@ final class STParagraphLayouter {
     /// Starts the line `context.lineCount` at the place across the lines the
     /// cursor has come to
     private func beginLine() {
-        // Ask what room the line has
+        // Ask what room the line has, and set the paragraph in it. A room
+        // never comes out shorter than a character, so that something can
+        // always be set in it
         room = lineRoom(context.lineCount, block, context.adjustFontSize)
+        room.start += roomInset.start + (isAtParagraphStart ? firstLineIndent : 0)
+        room.end -= roomInset.end
+        room.end = max(room.end, room.start + context.adjustFontSize)
         rooms.append(room)
+        lineSkips.append(skippedLines)
+        lineAligns.append(textAlign)
 
         // Go to its start
         inline = room.start
         tateChuYokoOffset = 0
     }
+
+    /// Begins a paragraph on the line that has just begun, and has nothing on
+    /// it yet: that many line pitches further on, and in the room the
+    /// paragraph is set in
+    func beginParagraph(
+        roomInset: (start: CGFloat, end: CGFloat),
+        firstLineIndent: CGFloat,
+        textAlign: STTextAlign,
+        skipLines: Int
+    ) {
+        // Take back the line as it was begun
+        rooms.removeLast()
+        lineSkips.removeLast()
+        lineAligns.removeLast()
+
+        // And begin it again
+        block += CGFloat(skipLines) * context.adjustLineHeight
+        skippedLines += skipLines
+        self.roomInset = roomInset
+        self.firstLineIndent = firstLineIndent
+        self.textAlign = textAlign
+        isAtParagraphStart = true
+        beginLine()
+        isAtParagraphStart = false
+    }
+
+    /// Where the next line would begin across the lines, against the first
+    var nextLineBlock: CGFloat { block }
 
     /// Goes on to the next line across the lines
     private func advanceLine(lineStartRunId: Int) {
@@ -224,7 +277,7 @@ final class STParagraphLayouter {
             currentRun.frame = .init(
                 x: x,
                 y: y - emAscent,
-                width: currentRun.advance.width,
+                width: currentRun.flags.contains(.blockAttachment) ? room.length : currentRun.advance.width,
                 height: context.adjustFontSize)
         }
         // For other
@@ -376,7 +429,7 @@ final class STParagraphLayouter {
                 x: x,
                 y: y,
                 width: context.adjustFontSize,
-                height: currentRun.advance.height)
+                height: currentRun.flags.contains(.blockAttachment) ? room.length : currentRun.advance.height)
         }
         // For clockwise
         else if context.isClockwise(run: currentRun) {

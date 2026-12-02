@@ -563,6 +563,10 @@ public struct STRunFlags: OptionSet {
     /// The run is an image or a view set among the characters — see
     /// `STAttachment`. It has no glyph, and is as long as the attachment is
     public static let attachment = STRunFlags(rawValue: 1 << 6)
+
+    /// The attachment is a block of its own, set between paragraphs across
+    /// the whole room
+    public static let blockAttachment = STRunFlags(rawValue: 1 << 7)
 }
 
 // Deliberately holds no Character. Keeping every field trivial lets the runs

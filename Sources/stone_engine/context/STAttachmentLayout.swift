@@ -19,6 +19,30 @@ extension STContext {
         let frame = run.frame
         let size = run.advance
 
+        // A block of its own is set in the middle of the room, and of the
+        // lines it reaches over: as many as it takes, its own line among them
+        if run.flags.contains(.blockAttachment) {
+            let em = adjustFontSize
+            let pitch = adjustLineHeight
+            let length = direction == .tbRl ? size.width : size.height
+            let lines = ceil(max(length - em, 0) / pitch - 0.0001)
+            let extent = lines * pitch + em
+            switch direction {
+            case .lrTb:
+                return CGRect(
+                    x: frame.midX - size.width * 0.5,
+                    y: frame.minY + (extent - size.height) * 0.5,
+                    width: size.width, height: size.height
+                )
+            case .tbRl:
+                return CGRect(
+                    x: frame.maxX - extent + (extent - size.width) * 0.5,
+                    y: frame.midY - size.height * 0.5,
+                    width: size.width, height: size.height
+                )
+            }
+        }
+
         switch direction {
         case .lrTb:
             let y: CGFloat
