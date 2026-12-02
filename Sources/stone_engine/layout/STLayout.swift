@@ -65,6 +65,20 @@ public class STLayout {
     }
     private var pendingBoxes = [PendingBox]()
 
+    /// The figures the text runs around, where they were put: in the lines'
+    /// terms, as the boxes are, and across the lines over the whole lines
+    /// they take as well as where they are drawn in them
+    private struct PendingFloat {
+        var runId: Int
+        var inlineStart: CGFloat
+        var inlineLength: CGFloat
+        var blockStart: CGFloat
+        var blockLength: CGFloat
+        var extentStart: CGFloat
+        var extentEnd: CGFloat
+    }
+    private var pendingFloats = [PendingFloat]()
+
     /// How far the block of lines was moved across, once laid out
     private var blockShift: CGFloat = 0
 
@@ -168,6 +182,12 @@ public class STLayout {
         var pendingSpace = 0
         var attachmentSkip = 0
         var isAtStart = true
+        let floats = context.floats
+        var floatIndex = 0
+
+        // Which of the figures put so far were put inside each box, by the
+        // figures' places in `layouter.exclusions`
+        var floatContainers = [[Int]]()
 
         // How far in from either end of the room the blocks inside a run of
         // boxes are set, and the boxes themselves
@@ -181,9 +201,24 @@ public class STLayout {
             return inset
         }
 
-        // Where the next line would begin, the lines to be skipped counted in
+        // Where the next line would begin, the lines to be skipped counted in.
+        // At the end of the text, the line after the one being set
+        var isAtEnd = false
         func cursor(_ skip: Int) -> CGFloat {
-            layouter.nextLineBlock + CGFloat(skip) * pitch
+            let next = isAtEnd ? layouter.currentLineBlock + pitch : layouter.nextLineBlock
+            return next + CGFloat(skip) * pitch
+        }
+
+        // The lines to be skipped for the next line to begin past the
+        // figures given
+        func clearSkip(_ skip: Int, past isCleared: (Int) -> Bool) -> Int {
+            var skip = skip
+            for (index, exclusion) in layouter.exclusions.enumerated() where isCleared(index) {
+                while exclusion.blockEnd > cursor(skip) + 0.001 {
+                    skip += 1
+                }
+            }
+            return skip
         }
 
         // Closes the boxes from the one given inwards
@@ -192,8 +227,11 @@ public class STLayout {
                 let id = openContainers.removeLast()
                 let style = containers[id]
 
-                // What is left inside it stays inside it
-                skip += pendingSpace + style.paddingAfter
+                // What is left inside it stays inside it, the figures put in
+                // it as well
+                skip += pendingSpace
+                skip = clearSkip(skip) { floatContainers[$0].contains(id) }
+                skip += style.paddingAfter
                 pendingSpace = style.spaceAfter
                 if var box = openBoxes.removeValue(forKey: id) {
                     box.blockEnd = cursor(skip) - gap * 0.5
@@ -259,6 +297,26 @@ public class STLayout {
                 pendingSpace = 0
                 isAtStart = false
 
+                // Begin past the figures it is not to run around
+                if block.style.clear != .none {
+                    let exclusions = layouter.exclusions
+                    skip = clearSkip(skip) { block.style.clear.clears(exclusions[$0].side) }
+                }
+
+                // Put the figures it is set beside
+                while floatIndex < floats.count, floats[floatIndex].charIndex < block.contentStart {
+                    let float = floats[floatIndex]
+                    floatIndex += 1
+                    guard float.charIndex >= block.charStart else { continue }
+                    let outer = inset(of: float.containerIds)
+                    putFloat(
+                        float, at: cursor(skip),
+                        inlineStart: room.start + outer.start, inlineEnd: room.end - outer.end,
+                        layouter: layouter
+                    )
+                    floatContainers.append(float.containerIds)
+                }
+
                 // Begin it
                 let containerInset = inset(of: block.containerIds)
                 layouter.beginParagraph(
@@ -273,8 +331,8 @@ public class STLayout {
 
                 // A block set on lines of its own takes as many more as it
                 // reaches over
-                if block.isAttachment, block.charStart < context.runs.count {
-                    let size = context.runs[block.charStart].advance
+                if block.isAttachment, block.contentStart < context.runs.count {
+                    let size = context.runs[block.contentStart].advance
                     let length = isVertical ? size.width : size.height
                     attachmentSkip = Int(ceil(max(length - em, 0) / pitch - 0.0001))
                 }
@@ -284,11 +342,115 @@ public class STLayout {
             layouter.layout(runIdRange: runIdRange)
         }
 
-        // Close what is left open at the end
+        // Close what is left open at the end, and end past every figure.
+        // The next line is then the one after the line being set
+        isAtEnd = true
         var skip = attachmentSkip
         pendingSpace = 0
         closeBoxes(downTo: 0, skip: &skip, lastLine: context.lineCount)
+        for exclusion in layouter.exclusions {
+            while exclusion.blockEnd > cursor(skip) - gap + 0.001 {
+                skip += 1
+            }
+        }
         trailingSkip = skip
+    }
+
+    /// Puts a figure the text runs around against an end of the room, at a
+    /// place across the lines, or further on where the figures already put
+    /// leave it no room there; and keeps the text out of it
+    private func putFloat(
+        _ float: STLayoutFloat,
+        at blockStart: CGFloat,
+        inlineStart roomStart: CGFloat,
+        inlineEnd roomEnd: CGFloat,
+        layouter: STParagraphLayouter
+    ) {
+        let em = context.adjustFontSize
+        let pitch = context.adjustLineHeight
+        let size = context.runs[float.charIndex].advance
+        let inlineLength = isVertical ? size.height : size.width
+        let blockLength = isVertical ? size.width : size.height
+
+        // As many whole lines as it reaches over
+        let lines = 1 + Int(ceil(max(blockLength - em, 0) / pitch - 0.0001))
+        let extent = CGFloat(lines - 1) * pitch + em
+
+        // Find the first line it fits beside the figures already there
+        var top = blockStart
+        var start = roomStart
+        var end = roomEnd
+        for _ in 0 ..< STParagraphLayouter.maxExclusionSkip {
+            let overlapping = layouter.exclusions.filter { $0.overlaps(blockStart: top, blockEnd: top + extent) }
+            start = roomStart
+            end = roomEnd
+            for exclusion in overlapping {
+                switch exclusion.side {
+                case .start: start = max(start, exclusion.inlineEnd)
+                case .end: end = min(end, exclusion.inlineStart)
+                }
+            }
+            guard end - start < inlineLength - 0.001, let nextEnd = overlapping.map(\.blockEnd).min() else { break }
+
+            // Go on past the first of them to end
+            repeat { top += pitch } while top < nextEnd - 0.001
+        }
+
+        // Put it, and keep the text out of it and its margin
+        let margin = float.margin * em
+        let inlinePosition: CGFloat
+        let exclusion: STExclusion
+        switch float.side {
+        case .start:
+            inlinePosition = start
+            exclusion = STExclusion(
+                side: .start, inlineStart: start, inlineEnd: start + inlineLength + margin,
+                blockStart: top, blockEnd: top + extent
+            )
+        case .end:
+            inlinePosition = end - inlineLength
+            exclusion = STExclusion(
+                side: .end, inlineStart: end - inlineLength - margin, inlineEnd: end,
+                blockStart: top, blockEnd: top + extent
+            )
+        }
+        layouter.exclusions.append(exclusion)
+        pendingFloats.append(PendingFloat(
+            runId: float.charIndex,
+            inlineStart: inlinePosition,
+            inlineLength: inlineLength,
+            blockStart: top + (extent - blockLength) * 0.5,
+            blockLength: blockLength,
+            extentStart: top,
+            extentEnd: top + extent
+        ))
+    }
+
+    /// Puts the figures the text runs around where they were put, as the
+    /// frames of their runs
+    private func makeFloatFrames() {
+        let em = context.adjustFontSize
+        for float in pendingFloats {
+            let rect: CGRect
+            switch context.direction {
+            case .lrTb:
+                rect = CGRect(
+                    x: float.inlineStart,
+                    y: float.blockStart - emAscent + blockShift,
+                    width: float.inlineLength,
+                    height: float.blockLength
+                )
+            case .tbRl:
+                rect = CGRect(
+                    x: -(float.blockStart + float.blockLength) + em + blockShift,
+                    y: float.inlineStart,
+                    width: float.blockLength,
+                    height: float.inlineLength
+                )
+            }
+            context.runs[float.runId].position = rect.origin
+            context.runs[float.runId].frame = rect
+        }
     }
 
     /// Puts the boxes round the blocks where the lines they hold came to be,
@@ -415,10 +577,14 @@ public class STLayout {
             inkBottom = max(inkBottom, run.frame.maxY)
         }
 
-        // And how far the boxes round the blocks reach
+        // And how far the boxes round the blocks reach, and the figures
         for box in pendingBoxes {
             inkTop = min(inkTop, box.blockStart - emAscent)
             inkBottom = max(inkBottom, box.blockEnd - emAscent)
+        }
+        for float in pendingFloats {
+            inkTop = min(inkTop, float.blockStart - emAscent)
+            inkBottom = max(inkBottom, float.blockStart + float.blockLength - emAscent)
         }
 
         let blockTop = min(gridTop, inkTop)
@@ -482,9 +648,11 @@ public class STLayout {
         var total: CGFloat = 0
         var tokenCount = 0
         var prevTokeId: Int = .max
+        let hasFloats = !context.floats.isEmpty
         for i in runIdRange {
-            // Check the reading
-            guard !context.runs[i].flags.contains(.rubyText) else { continue }
+            // Check the reading, and a figure the text runs around, which is
+            // beside the line rather than in it
+            guard !context.runs[i].flags.contains(.rubyText), !(hasFloats && context.isFloat(runId: i)) else { continue }
 
             // Add length
             total += alignedLength(of: context.runs[i])
@@ -498,6 +666,9 @@ public class STLayout {
 
         // Add what the readings reach past the words they are set over
         total += rubyOverhang(runIdRange: runIdRange)
+
+        // A line of nothing but figures has nothing to align
+        guard tokenCount > 0 else { return }
 
         // Calc gap and diff. The line is aligned in its room, as far as the
         // area the text is drawn in goes: a single line has no end to its
@@ -541,10 +712,14 @@ public class STLayout {
             // left of its cell, so that difference is not the cell's width. Two
             // of them on one line pushed it a whole character past the measure.
             var delta: CGFloat = 0
-            var prevTokeId = context.runs[runIdRange.lowerBound].tokenId
-            for index in 0 ..< runIdRange.count {
+            var firstIndex = 0
+            while hasFloats, firstIndex < runIdRange.count - 1, context.isFloat(runId: runIdRange.lowerBound + firstIndex) {
+                firstIndex += 1
+            }
+            var prevTokeId = context.runs[runIdRange.lowerBound + firstIndex].tokenId
+            for index in firstIndex ..< runIdRange.count {
                 // For first
-                if index == 0 { continue }
+                if index == firstIndex { continue }
 
                 // Get run ID
                 let i = runIdRange.lowerBound + index
@@ -678,6 +853,7 @@ public class STLayout {
         shiftPositionLrTb()
         alignText()
         makeBlockBoxes()
+        makeFloatFrames()
         updateRenderedSizeLrTb()
         updateVisibility()
     }
@@ -687,6 +863,7 @@ public class STLayout {
         let lastLine = context.lineCount - 1
         let pitch = context.adjustLineHeight
         let pendingBoxes = self.pendingBoxes
+        let pendingFloats = self.pendingFloats
         let trailingSkip = self.trailingSkip
         let totalBlockLines = self.totalBlockLines
         let renderWidth = context.renderSize.width
@@ -714,6 +891,10 @@ public class STLayout {
             for box in pendingBoxes {
                 maxX = max(maxX, -box.blockStart + adjustFontSize)
                 minX = min(minX, -box.blockEnd + adjustFontSize)
+            }
+            for float in pendingFloats {
+                maxX = max(maxX, -float.blockStart + adjustFontSize)
+                minX = min(minX, -(float.blockStart + float.blockLength) + adjustFontSize)
             }
             if trailingSkip > 0 {
                 minX = min(minX, -CGFloat(totalBlockLines - 1) * pitch)
@@ -800,6 +981,7 @@ public class STLayout {
         applyTateChuYokoTbRl()
         alignText()
         makeBlockBoxes()
+        makeFloatFrames()
         updateRenderedSizeTbRl()
         updateVisibility()
     }
@@ -1079,6 +1261,7 @@ public class STLayout {
             lineRoom: { _, _, _ in room }
         )
         pendingBoxes = []
+        pendingFloats = []
         trailingSkip = 0
         if context.blocks.isEmpty {
             for runIdRange in paragraphRanges() {

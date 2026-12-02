@@ -499,11 +499,11 @@ public class STParser {
 
         // Say which attachments are blocks of their own
         var isBlockAttachmentChar = [Bool]()
-        for block in flat.blocks where block.isAttachment && block.charStart < charCount {
+        for block in flat.blocks where block.isAttachment && block.contentStart < charCount {
             if isBlockAttachmentChar.isEmpty {
                 isBlockAttachmentChar = [Bool](repeating: false, count: charCount)
             }
-            isBlockAttachmentChar[block.charStart] = true
+            isBlockAttachmentChar[block.contentStart] = true
         }
 
         // Build runs, tokens and the characters in run order
@@ -563,6 +563,7 @@ public class STParser {
         context.attachments = flat.attachments.map { STAttachmentRun(runId: $0.charIndex, attachment: $0.attachment) }
         context.blocks = flat.blocks
         context.containers = flat.containers
+        context.floats = flat.floats.filter { $0.charIndex < charCount }
         context.blockBoxes = []
         context.lineCount = 0
         context.lineBoxes = []

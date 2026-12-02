@@ -59,6 +59,9 @@ struct STFlatText {
     /// The boxes the blocks stand in, by `STLayoutBlock.containerIds`
     var containers: [STBoxStyle] = []
 
+    /// The figures the text runs around, in order
+    var floats: [STLayoutFloat] = []
+
     /// Whether anything is said beside the text
     var hasTables: Bool {
         !fontScales.isEmpty || !rubies.isEmpty || !styleIds.isEmpty || !links.isEmpty || !attachments.isEmpty
@@ -114,7 +117,12 @@ enum STDocumentFlattener {
         private var attachments = [(charIndex: Int, attachment: STAttachment)]()
         private var blocks = [STLayoutBlock]()
         private var containers = [STBoxStyle]()
+        private var floats = [STLayoutFloat]()
         private var isStructured = false
+
+        /// The block begun for the figures put down since the last block,
+        /// which the next block takes over
+        private var floatBlockIndex: Int?
 
         init(readingFontScale: CGFloat, linkStyle: STStyle) {
             self.readingFontScale = readingFontScale
@@ -157,19 +165,44 @@ enum STDocumentFlattener {
                     isStructured = true
                     attachments.append((chars.count, attachment))
                     append([STAttachment.character], fontScale: 1, styleId: 0, linkId: -1)
+
+                case .float(let float):
+                    // Put down at the head of the block after it, which it is
+                    // set beside: on no line of its own
+                    if floatBlockIndex == nil {
+                        beginBlock(style: .plain, containerIds: containerIds, isAttachment: false)
+                        floatBlockIndex = self.blocks.count - 1
+                    }
+                    isStructured = true
+                    floats.append(STLayoutFloat(
+                        charIndex: chars.count, side: float.side, margin: float.margin, containerIds: containerIds
+                    ))
+                    attachments.append((chars.count, float.attachment))
+                    append([STAttachment.character], fontScale: 1, styleId: 0, linkId: -1)
+                    self.blocks[self.blocks.count - 1].contentStart = chars.count
                 }
             }
         }
 
-        /// Ends the block before, where there is one, and begins another
+        /// Ends the block before, where there is one, and begins another —
+        /// or takes over the one begun for the figures put down before it
         private mutating func beginBlock(style: STParagraphStyle, containerIds: [Int], isAttachment: Bool) {
+            if style != .plain { isStructured = true }
+            if let index = floatBlockIndex {
+                floatBlockIndex = nil
+                blocks[index].style = style
+                blocks[index].containerIds = containerIds
+                blocks[index].isAttachment = isAttachment
+                blocks[index].contentStart = chars.count
+                return
+            }
             if !blocks.isEmpty {
                 append(["\n"], fontScale: 1, styleId: 0, linkId: -1)
             }
             blocks.append(STLayoutBlock(
-                charStart: chars.count, style: style, containerIds: containerIds, isAttachment: isAttachment
+                charStart: chars.count, contentStart: chars.count, style: style,
+                containerIds: containerIds, isAttachment: isAttachment
             ))
-            if style != .plain { isStructured = true }
         }
 
         mutating func append(_ inlines: [STInline], style: STStyle, linkId: Int) {
@@ -249,7 +282,8 @@ enum STDocumentFlattener {
                 links: linkRanges,
                 attachments: attachments,
                 blocks: isStructured ? blocks : [],
-                containers: isStructured ? containers : []
+                containers: isStructured ? containers : [],
+                floats: floats
             )
         }
     }

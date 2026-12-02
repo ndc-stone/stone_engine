@@ -45,13 +45,19 @@ public struct STParagraphStyle: Hashable {
     /// How many lines are left empty after the paragraph
     public var spaceAfter: Int
 
+    /// Which of the figures the text runs around the paragraph begins past —
+    /// see `STFloat`. None by default: it runs around them as the text
+    /// before it did
+    public var clear: STFloatClear
+
     public init(
         textAlign: STTextAlign? = nil,
         firstLineIndent: CGFloat = 0,
         startIndent: CGFloat = 0,
         endIndent: CGFloat = 0,
         spaceBefore: Int = 0,
-        spaceAfter: Int = 0
+        spaceAfter: Int = 0,
+        clear: STFloatClear = .none
     ) {
         self.textAlign = textAlign
         self.firstLineIndent = firstLineIndent
@@ -59,6 +65,7 @@ public struct STParagraphStyle: Hashable {
         self.endIndent = endIndent
         self.spaceBefore = spaceBefore
         self.spaceAfter = spaceAfter
+        self.clear = clear
     }
 
     /// The style that says nothing

@@ -37,6 +37,45 @@ final class STBlockRenderTests: STLabelRenderTestCase {
         }
     }
 
+    static func image(red: CGFloat, green: CGFloat, blue: CGFloat) -> CGImage {
+        let context = CGContext(data: nil, width: 8, height: 8, bitsPerComponent: 8, bytesPerRow: 0,
+                                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        context.setFillColor(CGColor(red: red, green: green, blue: blue, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
+        return context.makeImage()!
+    }
+
+    /// 回り込み：行頭・行末に寄せた図、箱の中の図、図を越えて始まる段落
+    static var floatSample: STDocument {
+        let text = "吾輩は猫である。名前はまだ無い。どこで生れたかとんと見当がつかぬ。何でも薄暗いじめじめした所でニャーニャー泣いていた事だけは記憶している。"
+        return STDocument {
+            STFloat(.image(image(red: 0.2, green: 0.4, blue: 1), size: CGSize(width: 90, height: 80)))
+            STParagraph(style: .indented) { text }
+            STFloat(.image(image(red: 1, green: 0.5, blue: 0.2), size: CGSize(width: 70, height: 50)), side: .end)
+            STParagraph(style: .indented) { text }
+            STContainer(style: STBoxStyle(startMargin: 0.5, startPadding: 1, spaceBefore: 1,
+                                          backgroundColor: .init(white: 0.92, alpha: 1), borderColor: .gray, borderWidth: 2, borderEdges: .start)) {
+                STFloat(.image(image(red: 0.3, green: 0.7, blue: 0.3), size: CGSize(width: 50, height: 50)))
+                STParagraph { "箱の中の図。箱は図を越えて終わる。" }
+            }
+            STParagraph(style: STParagraphStyle(spaceBefore: 1, clear: .both)) { "図を越えて始まる段落。" }
+        }
+    }
+
+    func testRenderFloatSample() throws {
+        guard let directory = ProcessInfo.processInfo.environment["STYLE_RENDER_OUTPUT"] else { return }
+        for direction in [STDirection.lrTb, .tbRl] {
+            let label = STLabel(frame: direction == .lrTb ? CGRect(x: 0, y: 0, width: 320, height: 640) : CGRect(x: 0, y: 0, width: 760, height: 320))
+            label.fontSize = 18
+            label.lineHeightScale = 1.6
+            label.direction = direction
+            label.document = Self.floatSample
+            label.parseAndLayout()
+            let rep = try render(label)
+            try rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: directory).appendingPathComponent("floats-\(direction).png"))
+        }
+    }
+
     func testRenderSample() throws {
         guard let directory = ProcessInfo.processInfo.environment["STYLE_RENDER_OUTPUT"] else { return }
         for direction in [STDirection.lrTb, .tbRl] {

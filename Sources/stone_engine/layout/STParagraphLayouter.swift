@@ -13,6 +13,21 @@ import UIKit
 import Cocoa
 #endif
 
+/// A place beside the lines the text is kept out of: a figure it runs
+/// around, and the margin round it, in the lines' own terms
+struct STExclusion {
+    var side: STFloatSide
+    var inlineStart: CGFloat
+    var inlineEnd: CGFloat
+    var blockStart: CGFloat
+    var blockEnd: CGFloat
+
+    /// Whether it reaches over the lines between two places across them
+    func overlaps(blockStart start: CGFloat, blockEnd end: CGFloat) -> Bool {
+        blockStart < end - 0.001 && blockEnd > start + 0.001
+    }
+}
+
 /// Sets the runs of a paragraph into lines.
 ///
 /// A paragraph is the runs up to and including a newline, or to the end of
@@ -54,6 +69,14 @@ final class STParagraphLayouter {
     /// How many line pitches have been left empty so far
     private(set) var skippedLines = 0
 
+    /// The places beside the lines the text is kept out of: the figures it
+    /// runs around. Laid down by `STLayout` as it comes to them
+    var exclusions = [STExclusion]()
+
+    /// How many line pitches the line just begun was moved on by, for a
+    /// figure that left it no room
+    private var exclusionSkip = 0
+
     /// How the paragraph being set is set in its room: how far in from
     /// either end, and how much further its first line begins
     private var roomInset: (start: CGFloat, end: CGFloat) = (0, 0)
@@ -82,6 +105,9 @@ final class STParagraphLayouter {
 
     private let isVertical: Bool
 
+    /// Whether the text has any figure it runs around
+    private let hasFloats: Bool
+
     //--------------------------------------------------------------//
     // MARK: - Initialize
     //--------------------------------------------------------------//
@@ -97,6 +123,7 @@ final class STParagraphLayouter {
         self.emAscent = emAscent
         self.lineRoom = lineRoom
         self.isVertical = context.direction == .tbRl
+        self.hasFloats = !context.floats.isEmpty
         self.textAlign = context.textAlign
 
         // Begin the first line
@@ -197,10 +224,35 @@ final class STParagraphLayouter {
         // Ask what room the line has, and set the paragraph in it. A room
         // never comes out shorter than a character, so that something can
         // always be set in it
-        room = lineRoom(context.lineCount, block, context.adjustFontSize)
-        room.start += roomInset.start + (isAtParagraphStart ? firstLineIndent : 0)
-        room.end -= roomInset.end
-        room.end = max(room.end, room.start + context.adjustFontSize)
+        let em = context.adjustFontSize
+        exclusionSkip = 0
+        while true {
+            room = lineRoom(context.lineCount, block, em)
+            room.start += roomInset.start
+            room.end -= roomInset.end
+
+            // Keep out of the figures beside the line. A line they leave
+            // less than a character is passed over, for the one after it
+            if !exclusions.isEmpty {
+                var isNarrowed = false
+                for exclusion in exclusions where exclusion.overlaps(blockStart: block, blockEnd: block + em) {
+                    isNarrowed = true
+                    switch exclusion.side {
+                    case .start: room.start = max(room.start, exclusion.inlineEnd)
+                    case .end: room.end = min(room.end, exclusion.inlineStart)
+                    }
+                }
+                if isNarrowed, room.end - room.start < em, exclusionSkip < Self.maxExclusionSkip {
+                    block += context.adjustLineHeight
+                    skippedLines += 1
+                    exclusionSkip += 1
+                    continue
+                }
+            }
+            break
+        }
+        room.start += isAtParagraphStart ? firstLineIndent : 0
+        room.end = max(room.end, room.start + em)
         rooms.append(room)
         lineSkips.append(skippedLines)
         lineAligns.append(textAlign)
@@ -219,10 +271,13 @@ final class STParagraphLayouter {
         textAlign: STTextAlign,
         skipLines: Int
     ) {
-        // Take back the line as it was begun
+        // Take back the line as it was begun, and where it was moved on to
         rooms.removeLast()
         lineSkips.removeLast()
         lineAligns.removeLast()
+        block -= CGFloat(exclusionSkip) * context.adjustLineHeight
+        skippedLines -= exclusionSkip
+        exclusionSkip = 0
 
         // And begin it again
         block += CGFloat(skipLines) * context.adjustLineHeight
@@ -235,8 +290,16 @@ final class STParagraphLayouter {
         isAtParagraphStart = false
     }
 
-    /// Where the next line would begin across the lines, against the first
-    var nextLineBlock: CGFloat { block }
+    /// Where the next line would begin across the lines, against the first,
+    /// before the figures beside it are kept out of: the line begun after a
+    /// paragraph, which the next block begins again
+    var nextLineBlock: CGFloat { block - CGFloat(exclusionSkip) * context.adjustLineHeight }
+
+    /// Where the line being set begins across the lines
+    var currentLineBlock: CGFloat { block }
+
+    /// How many lines a line is moved on by at most, for figures beside it
+    static let maxExclusionSkip = 1000
 
     /// Goes on to the next line across the lines
     private func advanceLine(lineStartRunId: Int) {
@@ -550,6 +613,16 @@ final class STParagraphLayouter {
 
         // Update the run in the array
         context.runs[runId] = currentRun
+    }
+
+    /// Sets a figure the text runs around on the line it is put beside, as
+    /// long as nothing
+    private func setFloatRun() {
+        var run = context.runs[runId]
+        run.line = context.lineCount
+        run.position = .init(x: x, y: y)
+        run.frame = .init(x: x, y: isVertical ? y : y - emAscent, width: 0, height: 0)
+        context.runs[runId] = run
     }
 
     private func layoutRun() {
@@ -976,6 +1049,14 @@ final class STParagraphLayouter {
                 continue
             }
             guard runId < runIdRange.upperBound else { break }
+
+            // A figure the text runs around takes no room in the line. It is
+            // put where `STLayout` says
+            if hasFloats, context.isFloat(runId: runId) {
+                setFloatRun()
+                runId += 1
+                continue
+            }
 
             // Layout run
             layoutRun()

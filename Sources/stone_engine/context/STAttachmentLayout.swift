@@ -19,6 +19,12 @@ extension STContext {
         let frame = run.frame
         let size = run.advance
 
+        // A figure the text runs around is drawn where it was put, which is
+        // its frame
+        if isFloat(runId: attachmentRun.runId) {
+            return frame
+        }
+
         // A block of its own is set in the middle of the room, and of the
         // lines it reaches over: as many as it takes, its own line among them
         if run.flags.contains(.blockAttachment) {

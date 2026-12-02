@@ -53,6 +53,21 @@ open class STContext {
     /// draw anything, outermost first
     public internal(set) var blockBoxes = [STBlockBox]()
 
+    /// The figures the text runs around, in order. Empty for a text with none
+    var floats = [STLayoutFloat]() {
+        didSet { floatRunIds = Set(floats.map(\.charIndex)) }
+    }
+
+    /// The runs that are figures the text runs around
+    private(set) var floatRunIds = Set<Int>()
+
+    /// Whether a run is a figure the text runs around, rather than set in a
+    /// line. Such a run is put beside the lines, and its frame is where it is
+    /// drawn
+    func isFloat(runId: Int) -> Bool {
+        !floatRunIds.isEmpty && floatRunIds.contains(runId)
+    }
+
     /// The images and views set among the characters, in order. Empty for a
     /// text with none
     public internal(set) var attachments = [STAttachmentRun]()

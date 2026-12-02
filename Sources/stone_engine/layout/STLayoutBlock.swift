@@ -16,8 +16,12 @@ import CoreGraphics
 /// inside it: the runs of a block run from the character it begins at up to
 /// the one the next begins at
 struct STLayoutBlock: Hashable {
-    /// The character, and so the run, it begins at
+    /// The character, and so the run, it begins at: the first of the
+    /// figures put beside it, where it has any
     var charStart: Int
+
+    /// The character its own text begins at, past the figures
+    var contentStart: Int
 
     var style: STParagraphStyle
 
@@ -26,4 +30,18 @@ struct STLayoutBlock: Hashable {
 
     /// Whether it is an attachment set on lines of its own
     var isAttachment: Bool
+}
+
+/// A figure the text runs around, as the layout reads it — see `STFloat`
+struct STLayoutFloat: Hashable {
+    /// The character, and so the run, it stands as
+    var charIndex: Int
+
+    var side: STFloatSide
+
+    /// How far the text is kept from it along the line, in ems
+    var margin: CGFloat
+
+    /// The boxes it stands in, outermost first
+    var containerIds: [Int]
 }
