@@ -241,6 +241,18 @@ struct STDecorations {
         a.insetBy(dx: -1, dy: -1).intersects(b)
     }
 
+    /// Lays a highlight under the rectangles given, with its corners rounded
+    static func drawHighlight(_ rects: [CGRect], color: CGColor, in cgContext: CGContext) {
+        cgContext.saveGState()
+        cgContext.setFillColor(color)
+        for rect in rects {
+            let radius = min(4, rect.width * 0.25, rect.height * 0.25)
+            cgContext.addPath(CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil))
+        }
+        cgContext.fillPath()
+        cgContext.restoreGState()
+    }
+
     /// Draws one emphasis mark in the box given
     static func draw(_ mark: STEmphasisMark, in rect: CGRect, color: CGColor, cgContext: CGContext) {
         cgContext.saveGState()

@@ -68,6 +68,14 @@ public struct STLabelView {
     /// see `STRevealAnimation.flyIn`, which is the only one that asks
     public var revealOrigin: STRevealOrigin
 
+    /// The style links are set in — see `linkStyle(_:)`
+    public var linkStyle: STStyle = .defaultLink
+
+    /// What is done with a link that is tapped or clicked — see
+    /// `onOpenLink(_:)`. Where nothing is given, a link to a URL is opened as
+    /// the environment's `openURL` opens it, and any other link does nothing
+    public var openLinkAction: ((STLink) -> Void)?
+
     public init(
         _ text: String,
         textParser: STTextParser? = nil,
@@ -142,6 +150,40 @@ public struct STLabelView {
         return label
     }
 
+    /// The view with its links set in a style of their own
+    public func linkStyle(_ style: STStyle) -> STLabelView {
+        var view = self
+        view.linkStyle = style
+        return view
+    }
+
+    /// The view with what is done with a link that is tapped or clicked
+    public func onOpenLink(_ action: @escaping (STLink) -> Void) -> STLabelView {
+        var view = self
+        view.openLinkAction = action
+        return view
+    }
+
+    /// What the label does with a link: what it was told to do, or else open
+    /// a link to a URL
+    @MainActor
+    private func linkAction(openURL: OpenURLAction) -> (STLink) -> Void {
+        if let openLinkAction = openLinkAction {
+            return openLinkAction
+        }
+        return { link in
+            if let url = link.url {
+                openURL(url)
+            }
+        }
+    }
+
+    @MainActor
+    private func update(_ label: STLabel, openURL: OpenURLAction) {
+        label.linkAction = linkAction(openURL: openURL)
+        update(label)
+    }
+
     @MainActor
     private func update(_ label: STLabel) {
         // Set properties. The text last, so that everything it is set by is
@@ -157,6 +199,7 @@ public struct STLabelView {
         label.revealDuration = revealDuration
         label.revealOrigin = revealOrigin
         label.revealedCharacterCount = revealedCharacterCount
+        label.linkStyle = linkStyle
         label.textParser = textParser
         label.document = document
         label.text = text
@@ -188,7 +231,7 @@ extension STLabelView: UIViewRepresentable {
     }
 
     public func updateUIView(_ label: STLabel, context: Context) {
-        update(label)
+        update(label, openURL: context.environment.openURL)
     }
 
     public func sizeThatFits(_ proposal: ProposedViewSize, uiView label: STLabel, context: Context) -> CGSize? {
@@ -203,7 +246,7 @@ extension STLabelView: NSViewRepresentable {
     }
 
     public func updateNSView(_ label: STLabel, context: Context) {
-        update(label)
+        update(label, openURL: context.environment.openURL)
     }
 
     public func sizeThatFits(_ proposal: ProposedViewSize, nsView label: STLabel, context: Context) -> CGSize? {

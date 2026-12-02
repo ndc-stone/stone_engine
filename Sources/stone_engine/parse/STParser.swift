@@ -388,7 +388,9 @@ public class STParser {
     /// The context's `rubyNotation` is not read: a document says where its
     /// readings are
     public func parse(document: STDocument) {
-        parse(flat: STDocumentFlattener.flatten(document, readingFontScale: context.rubyFontScale))
+        parse(flat: STDocumentFlattener.flatten(
+            document, readingFontScale: context.rubyFontScale, linkStyle: context.linkStyle
+        ))
     }
 
     func parse(flat: STFlatText) {

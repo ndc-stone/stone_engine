@@ -64,6 +64,125 @@ open class STLabel: NSView {
     /// What the text parser read the text as, last
     private var textParserCache = STTextParserCache()
 
+    //--------------------------------------------------------------//
+    // MARK: - Link
+    //--------------------------------------------------------------//
+
+    /// The style links are set in — see `STContext.linkStyle`
+    open var linkStyle: STStyle {
+        get { context.linkStyle }
+        set {
+            guard newValue != context.linkStyle else { return }
+            context.linkStyle = newValue
+            setNeedsParseAndLayout()
+        }
+    }
+
+    /// What is done with a link that is clicked.
+    ///
+    /// Links answer to nothing until this is set: they are drawn as links,
+    /// and a click on one goes to whatever is behind the label, as a click
+    /// on any other text does. Nor do they in a label that text is being
+    /// edited in
+    open var linkAction: ((STLink) -> Void)? {
+        didSet {
+            if linkAction == nil { finishTrackingLink(follow: false) }
+            window?.invalidateCursorRects(for: self)
+        }
+    }
+
+    /// The colour laid under a link while it is being pressed
+    open var linkHighlightColor: NSColor = NSColor.systemGray.withAlphaComponent(0.3)
+
+    /// How far off a link a click may land and still reach it
+    open var linkHitTolerance: CGFloat = 2
+
+    /// The link a click began on, and the one being pressed, which is that
+    /// link while the pointer stays on it and nothing once it has left
+    private var trackingLink: STLinkRange?
+    private var pressedLink: STLinkRange? {
+        didSet {
+            guard oldValue != pressedLink else { return }
+            needsDisplay = true
+        }
+    }
+
+    /// The link a click at a point is on, where links answer to anything
+    private func actionableLink(at point: CGPoint) -> STLinkRange? {
+        guard linkAction != nil, textInput == nil else { return nil }
+        return context.link(at: point, tolerance: linkHitTolerance)
+    }
+
+    /// Whether a point is still on the link being followed. A little further
+    /// off than it takes to reach one, so a pointer that wavers does not
+    /// lose it
+    private func isOnTrackingLink(_ point: CGPoint) -> Bool {
+        guard let link = trackingLink else { return false }
+        let tolerance = linkHitTolerance * 2
+        return context.rects(of: link).contains { $0.insetBy(dx: -tolerance, dy: -tolerance).contains(point) }
+    }
+
+    /// Follows the link being pressed, where it is still being pressed
+    private func finishTrackingLink(follow: Bool) {
+        let link = pressedLink
+        trackingLink = nil
+        pressedLink = nil
+        if follow, let link = link {
+            linkAction?(link.link)
+        }
+    }
+
+    /// Lays the highlight under the link being pressed
+    private func drawPressedLink(in cgContext: CGContext?) {
+        guard let cgContext = cgContext, let link = pressedLink else { return }
+        STDecorations.drawHighlight(context.rects(of: link), color: linkHighlightColor.cgColor, in: cgContext)
+    }
+
+    open override func mouseDown(with event: NSEvent) {
+        // On a link, it is followed
+        let point = convert(event.locationInWindow, from: nil)
+        if let link = actionableLink(at: point) {
+            trackingLink = link
+            pressedLink = link
+            return
+        }
+        super.mouseDown(with: event)
+    }
+
+    open override func mouseDragged(with event: NSEvent) {
+        guard let link = trackingLink else {
+            super.mouseDragged(with: event)
+            return
+        }
+        pressedLink = isOnTrackingLink(convert(event.locationInWindow, from: nil)) ? link : nil
+    }
+
+    open override func mouseUp(with event: NSEvent) {
+        guard trackingLink != nil else {
+            super.mouseUp(with: event)
+            return
+        }
+        finishTrackingLink(follow: true)
+    }
+
+    /// A link is followed with the click that brings the window forward
+    open override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        guard let event = event else { return super.acceptsFirstMouse(for: event) }
+        return actionableLink(at: convert(event.locationInWindow, from: nil)) != nil
+            || super.acceptsFirstMouse(for: event)
+    }
+
+    /// A pointing hand over every link that answers to a click
+    open override func resetCursorRects() {
+        super.resetCursorRects()
+        guard linkAction != nil, textInput == nil else { return }
+        for link in context.links {
+            for rect in context.rects(of: link) {
+                addCursorRect(rect, cursor: .pointingHand)
+            }
+        }
+    }
+
     /// Parses what the label sets into a context
     func parseContent(into context: STContext) {
         STParser(context: context).parse(
@@ -666,6 +785,7 @@ open class STLabel: NSView {
         context.isSingleLine = isSingleLine
         context.rubyNotation = rubyNotation
         context.rubyFontScale = rubyFontScale
+        context.linkStyle = linkStyle
         context.maxLineCount = maxLineCount
         context.isShownEllipsis = isShownEllipsis
         
@@ -691,8 +811,11 @@ open class STLabel: NSView {
         // Parse and layout
         parseAndLayout()
 
-        // Set needs to display
+        // Set needs to display, and the links where they are now
         needsDisplay = true
+        if linkAction != nil {
+            window?.invalidateCursorRects(for: self)
+        }
     }
     
     //--------------------------------------------------------------//
@@ -1199,6 +1322,7 @@ open class STLabel: NSView {
         if let cgContext = cgContext {
             decorations.drawBackgrounds(in: cgContext, dirtyRect: decorationRect, isShown: isShown)
         }
+        drawPressedLink(in: pressedLink == nil ? nil : NSGraphicsContext.current?.cgContext)
         drawSelectedArea(dirtyRect, runRange: runRange)
         drawMarkedArea(dirtyRect, runRange: runRange)
         drawGlyphs(dirtyRect, runRange: runRange)

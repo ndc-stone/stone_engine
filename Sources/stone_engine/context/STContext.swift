@@ -42,6 +42,14 @@ open class STContext {
     /// The links in the text, in order. Empty for a text with none
     public internal(set) var links = [STLinkRange]()
 
+    /// The style a link is set in.
+    ///
+    /// Laid over the style of the text the link stands in, and under the
+    /// styles written inside the link: a link in a red sentence is the link's
+    /// colour, and a word in bold inside the link is bold as well. Read when
+    /// the text is parsed
+    public var linkStyle = STStyle.defaultLink
+
     public var lineCount = 0
 
     /// The lines, as the layout set them — see `STLineBox`.

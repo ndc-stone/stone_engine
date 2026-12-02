@@ -126,6 +126,16 @@ extension STStyle {
         backgroundColor != nil || lineDecoration != nil || emphasisMark != nil
     }
 
+    /// The style a link is set in unless it is told otherwise: the colour
+    /// the system sets links in
+    public static var defaultLink: STStyle {
+        #if os(iOS)
+        STStyle(color: .link)
+        #elseif os(macOS)
+        STStyle(color: .linkColor)
+        #endif
+    }
+
     /// Bold
     public static let bold = STStyle(isBold: true)
 

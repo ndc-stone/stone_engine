@@ -82,8 +82,8 @@ extension STFlatText {
 /// numbered so that each is kept once. A link is resolved to the innermost
 /// link around a character, so the links never overlap
 enum STDocumentFlattener {
-    static func flatten(_ document: STDocument, readingFontScale: CGFloat) -> STFlatText {
-        var flattener = Flattener(readingFontScale: readingFontScale)
+    static func flatten(_ document: STDocument, readingFontScale: CGFloat, linkStyle: STStyle = .plain) -> STFlatText {
+        var flattener = Flattener(readingFontScale: readingFontScale, linkStyle: linkStyle)
         for (index, block) in document.blocks.enumerated() {
             // End the paragraph before
             if index > 0 {
@@ -102,6 +102,7 @@ enum STDocumentFlattener {
 
     private struct Flattener {
         let readingFontScale: CGFloat
+        let linkStyle: STStyle
 
         private var chars = [Character]()
         private var fontScales = [CGFloat]()
@@ -112,8 +113,9 @@ enum STDocumentFlattener {
         private var styleIdsByStyle: [STStyle: Int] = [.plain: 0]
         private var links = [STLink]()
 
-        init(readingFontScale: CGFloat) {
+        init(readingFontScale: CGFloat, linkStyle: STStyle) {
             self.readingFontScale = readingFontScale
+            self.linkStyle = linkStyle
         }
 
         /// The number of a style, numbering it where it is new
@@ -144,7 +146,7 @@ enum STDocumentFlattener {
                 case .link(let link, let children):
                     let id = links.count
                     links.append(link)
-                    append(children, style: style, linkId: id)
+                    append(children, style: style.applying(linkStyle), linkId: id)
 
                 case .ruby(let base, let reading):
                     appendRuby(

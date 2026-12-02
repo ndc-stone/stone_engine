@@ -67,6 +67,114 @@ open class STLabel: STTiledView {
     /// What the text parser read the text as, last
     private var textParserCache = STTextParserCache()
 
+    //--------------------------------------------------------------//
+    // MARK: - Link
+    //--------------------------------------------------------------//
+
+    /// The style links are set in — see `STContext.linkStyle`
+    open var linkStyle: STStyle {
+        get { context.linkStyle }
+        set {
+            guard newValue != context.linkStyle else { return }
+            context.linkStyle = newValue
+            needsToLayout = true
+            setNeedsLayout()
+        }
+    }
+
+    /// What is done with a link that is tapped.
+    ///
+    /// Links answer to nothing until this is set: they are drawn as links,
+    /// and a touch on one goes to whatever is behind the label, as a touch
+    /// on any other text does. Nor do they in a label that text is being
+    /// edited in
+    open var linkAction: ((STLink) -> Void)? {
+        didSet {
+            if linkAction == nil { finishTrackingLink(follow: false) }
+        }
+    }
+
+    /// The colour laid under a link while it is being pressed
+    open var linkHighlightColor: UIColor = UIColor.systemGray.withAlphaComponent(0.3)
+
+    /// How far off a link a touch may land and still reach it
+    open var linkHitTolerance: CGFloat = 8
+
+    /// The link a touch began on, and the one being pressed, which is that
+    /// link while the finger stays on it and nothing once it has left
+    private var trackingLink: STLinkRange?
+    private var pressedLink: STLinkRange? {
+        didSet {
+            guard oldValue != pressedLink else { return }
+            setNeedsDisplay()
+        }
+    }
+
+    /// The link a touch at a point is on, where links answer to anything
+    private func actionableLink(at point: CGPoint) -> STLinkRange? {
+        guard linkAction != nil, textInput == nil else { return nil }
+        return context.link(at: point, tolerance: linkHitTolerance)
+    }
+
+    /// Whether a point is still on the link being followed. A little further
+    /// off than it takes to reach one, so a finger that wavers does not
+    /// lose it
+    private func isOnTrackingLink(_ point: CGPoint) -> Bool {
+        guard let link = trackingLink else { return false }
+        let tolerance = linkHitTolerance * 2
+        return context.rects(of: link).contains { $0.insetBy(dx: -tolerance, dy: -tolerance).contains(point) }
+    }
+
+    /// Follows the link being pressed, where it is still being pressed
+    private func finishTrackingLink(follow: Bool) {
+        let link = pressedLink
+        trackingLink = nil
+        pressedLink = nil
+        if follow, let link = link {
+            linkAction?(link.link)
+        }
+    }
+
+    /// Lays the highlight under the link being pressed
+    private func drawPressedLink(in cgContext: CGContext?) {
+        guard let cgContext = cgContext, let link = pressedLink else { return }
+        STDecorations.drawHighlight(context.rects(of: link), color: linkHighlightColor.cgColor, in: cgContext)
+    }
+
+    open override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        // On a link, it is followed
+        if let touch = touches.first, let link = actionableLink(at: touch.location(in: self)) {
+            trackingLink = link
+            pressedLink = link
+            return
+        }
+        super.touchesBegan(touches, with: event)
+    }
+
+    open override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let link = trackingLink, let touch = touches.first else {
+            super.touchesMoved(touches, with: event)
+            return
+        }
+        pressedLink = isOnTrackingLink(touch.location(in: self)) ? link : nil
+    }
+
+    open override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard trackingLink != nil else {
+            super.touchesEnded(touches, with: event)
+            return
+        }
+        finishTrackingLink(follow: true)
+    }
+
+    open override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard trackingLink != nil else {
+            super.touchesCancelled(touches, with: event)
+            return
+        }
+        finishTrackingLink(follow: false)
+    }
+
     /// Parses what the label sets into a context
     func parseContent(into context: STContext) {
         STParser(context: context).parse(
@@ -679,6 +787,7 @@ open class STLabel: STTiledView {
         context.isDividedByWords = isDividedByWords
         context.rubyNotation = rubyNotation
         context.rubyFontScale = rubyFontScale
+        context.linkStyle = linkStyle
         context.maxLineCount = maxLineCount
         context.isShownEllipsis = isShownEllipsis
         
@@ -1265,6 +1374,7 @@ open class STLabel: STTiledView {
         if let cgContext = cgContext {
             drawDecorations.drawBackgrounds(in: cgContext, dirtyRect: decorationRect, isShown: isShown)
         }
+        drawPressedLink(in: pressedLink == nil ? nil : UIGraphicsGetCurrentContext())
         drawSelectedArea(dirtyRect)
         drawMarkedArea(dirtyRect)
         drawGlyphs(dirtyRect)
