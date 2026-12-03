@@ -344,6 +344,15 @@ extension STContext {
         return scan.text.count - readingCount
     }
 
+    /// How many characters a document comes out in.
+    ///
+    /// Counted as a text is: the readings are no part of it, and the end of
+    /// each paragraph but the last is a character, as the newline that ends a
+    /// line of a plain text is
+    public static func revealCharacterCount(of document: STDocument) -> Int {
+        STDocumentFlattener.flatten(document, readingFontScale: 1).readCharacterCount
+    }
+
     /// Works out which character each run is drawn with, where it has not been
     /// worked out for this layout already.
     ///

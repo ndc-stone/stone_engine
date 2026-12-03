@@ -13,26 +13,20 @@ import UIKit
 import Cocoa
 #endif
 
+/// Lays a text out.
+///
+/// The text is taken a paragraph at a time, and each paragraph is set into
+/// lines by `STParagraphLayouter`, in the lines' own terms. What is done here
+/// is what needs every line at once: putting the block of them where it is
+/// asked for, aligning each line in its room, saying how large the text came
+/// out, and which of it is shown. The lines are then kept as `STLineBox`es,
+/// which is what is asked when the text is asked where it is
 public class STLayout {
     public static let willLayout = Notification.Name("STLayoutWillLayout")
     public static let didLayout = Notification.Name("STLayoutDidLayout")
-    
+
     // Context
     public let context: STContext
-    
-    // Current position
-    private var runId: Int = 0
-    private var lineStartRunId: Int = 0
-    
-    // Geometry
-    private var x: CGFloat = 0
-    private var y: CGFloat = 0
-    private var minX: CGFloat { 0 }
-    private var minY: CGFloat { 0 }
-    // For single line, never break by width/height so the text stays on one line
-    private var maxX: CGFloat { context.isSingleLine ? .greatestFiniteMagnitude : context.renderSize.width }
-    private var maxY: CGFloat { context.isSingleLine ? .greatestFiniteMagnitude : context.renderSize.height }
-    private var tmpX: CGFloat?
 
     // How far a punctuation mark hung at the end of a line reaches past it, for
     // the fixed width layout. Zero when nothing hangs
@@ -41,6 +35,98 @@ public class STLayout {
     // The ascent the line's em box is measured from, for this layout pass
     private var emAscent: CGFloat = 0
 
+    /// The readings, by the runs of their words and of themselves
+    private var rubyIndex = STRunRangeIndex.empty
+
+    /// The lines as they are being set: the runs on each and its room
+    private var lineBoxes = [STLineBox]()
+
+    /// How many line pitches were left empty before each line, all told, and
+    /// after the last one: the space after a block set on lines of its own,
+    /// and the boxes closed at the end of the text
+    private var lineSkips = [Int]()
+    private var trailingSkip = 0
+
+    /// How each line is aligned in its room
+    private var lineAligns = [STTextAlign]()
+
+    /// The boxes round the blocks, across the lines as the layout counts
+    /// them — where a line's em box begins at its `blockStart` — and along
+    /// them as the room is
+    private struct PendingBox {
+        var containerId: Int
+        var depth: Int
+        var blockStart: CGFloat
+        var blockEnd: CGFloat
+        var inlineStart: CGFloat
+        var inlineEnd: CGFloat
+        var firstLine: Int
+        var lastLine: Int
+    }
+    private var pendingBoxes = [PendingBox]()
+
+    /// The figures the text runs around, where they were put: in the lines'
+    /// terms, as the boxes are, and across the lines over the whole lines
+    /// they take as well as where they are drawn in them
+    private struct PendingFloat {
+        var runId: Int
+        var inlineStart: CGFloat
+        var inlineLength: CGFloat
+        var blockStart: CGFloat
+        var blockLength: CGFloat
+        var extentStart: CGFloat
+        var extentEnd: CGFloat
+    }
+    private var pendingFloats = [PendingFloat]()
+
+    /// The tables, where they were put: along the lines, where each column
+    /// begins and the last ends; across them, where each row begins and the
+    /// last ends, as the next line after it would begin
+    private struct PendingTable {
+        var tableId: Int
+        var columnBoundaries: [CGFloat]
+        var rowTops: [CGFloat]
+        var firstLine: Int
+    }
+    private var pendingTables = [PendingTable]()
+
+    /// How far the block of lines was moved across, once laid out
+    private var blockShift: CGFloat = 0
+
+    /// How many line pitches the lines shown take, the pitches left empty
+    /// among them included
+    private var shownBlockLines: Int {
+        let shown = shownLineCount
+        guard shown > 0, !lineSkips.isEmpty else { return shown }
+        let isAllShown = shown >= context.lineCount
+        return blockLines(ofFirst: shown, trailing: isAllShown ? trailingSkip : 0)
+    }
+
+    /// How many line pitches all the lines take
+    private var totalBlockLines: Int {
+        blockLines(ofFirst: context.lineCount, trailing: trailingSkip)
+    }
+
+    /// How many line pitches the first lines given reach over, the pitches
+    /// left empty among them included, and those given after the last.
+    ///
+    /// The lines follow one another across the page, but for those of the
+    /// cells of a row of a table, which go back to the top of the row: the
+    /// furthest of them is then not always the last
+    private func blockLines(ofFirst count: Int, trailing: Int) -> Int {
+        let lineCount = min(count, lineSkips.count)
+        guard lineCount > 0 else { return count + trailing }
+        let last = lineCount + lineSkips[lineCount - 1] + (count - lineCount) + trailing
+        guard !pendingTables.isEmpty else { return last }
+        var lines = last
+        for line in 0 ..< lineCount {
+            lines = max(lines, line + lineSkips[line] + 1)
+        }
+        return lines
+    }
+
+    private var isVertical: Bool { context.direction == .tbRl }
+
     /// How many of the lines laid out are drawn — all of them, unless the
     /// text is held to a count
     private var shownLineCount: Int {
@@ -48,603 +134,786 @@ public class STLayout {
         guard context.maxLineCount > 0 else { return context.lineCount }
         return min(context.lineCount, context.maxLineCount)
     }
-    
+
     //--------------------------------------------------------------//
     // MARK: - Initialize
     //--------------------------------------------------------------//
-    
+
     public init(context: STContext) {
         self.context = context
     }
-    
+
     //--------------------------------------------------------------//
-    // MARK: - Run
+    // MARK: - Room
     //--------------------------------------------------------------//
-    
-    private func layoutRunLrTb() {
-        // Get local reference to current run
-        var currentRun = context.runs[runId]
-        
-        // Set line
-        currentRun.line = context.lineCount
-        
-        // For new line
-        if currentRun.isNewline {
-            // Layout run with 0 width
-            currentRun.position = .init(x: x, y: y)
-            currentRun.frame = .init(
-                x: x, 
-                y: y - context.fontManager.ascent(fontId: currentRun.fontId, size: context.adjustFontSize), 
-                width: 0, 
-                height: context.fontSize)
+
+    /// The room every line is given: the length of the area the text is set
+    /// in, along the way the lines run. A text set on a single line is never
+    /// broken, so its line has no end
+    private func lineRoom() -> STLineRoom {
+        // For single line
+        guard !context.isSingleLine else {
+            return STLineRoom(start: 0, end: .greatestFiniteMagnitude)
         }
-        // For other
-        else {
-            // Cache frequently accessed values
-            let advanceWidth = currentRun.advance.width
-            let punctuation = currentRun.punctuation
-            
-            // Decide position x and frame width
-            var posX: CGFloat = x
-            var width: CGFloat = advanceWidth
-            if context.isFixedWidth {
-                posX += (context.fontSize - width) * 0.5
-                width = context.fontSize
-            }
-            else {
-                switch context.punctuationMode {
-                case .whole:
-                    // Do nothing
-                    break
-                case .half:
-                    // Set position x and frame
-                    switch punctuation {
-                    case .whole:
-                        break
-                    case .firstHalf:
-                        width = advanceWidth * 0.5
-                    case .secondHalf:
-                        posX = x - advanceWidth * 0.5
-                        width = advanceWidth * 0.5
-                    case .quarter:
-                        posX = x - advanceWidth * 0.25
-                        width = advanceWidth * 0.5
-                    }
-                case .stone:
-                    // Check with prev run.
-                    //
-                    // Only within the line. The run before the first one of a line
-                    // sits on the line above, where it is no neighbour: squeezing
-                    // against it here and then again in goNextLine(), which has its
-                    // own rule for an opening bracket at the start of a line, pulls
-                    // the line half an em too far left. It then ends short of the
-                    // measure, and the bracket is drawn half outside the block.
-                    if runId > lineStartRunId {
-                        let prevPunctuation = context.runs[runId - 1].punctuation
-                        // For first half and second half, like '」「'
-                        if prevPunctuation == .firstHalf && punctuation == .secondHalf {
-                            posX = x - advanceWidth * 0.5
-                            width = advanceWidth * 0.5
-                        }
-                        // For second half and second half, like '「「'
-                        else if prevPunctuation == .secondHalf && punctuation == .secondHalf {
-                            posX = x - advanceWidth * 0.5
-                            width = advanceWidth * 0.5
-                        }
-                        // For quater and second half, like '・「'
-                        else if prevPunctuation == .quarter && punctuation == .secondHalf {
-                            posX = x - advanceWidth * 0.5
-                            width = advanceWidth * 0.5
-                        }
-                    }
-                    
-                    // Check with next run
-                    if runId + 1 < context.runs.count {
-                        let nextPunctuation = context.runs[runId + 1].punctuation
-                        // For first half and first half, like '。」'
-                        if punctuation == .firstHalf && nextPunctuation == .firstHalf {
-                            width = advanceWidth * 0.5
-                        }
-                        // For first half and quarter, like '」・'
-                        else if punctuation == .firstHalf && nextPunctuation == .quarter {
-                            width = advanceWidth * 0.5
-                        }
-                    }
-                }
-            }
-            
-            // Layout run
-            if context.fontManager.needsToFlip(fontId: currentRun.fontId, glyph: currentRun.glyph) {
-                // An emoji is drawn from its own font at its own scale, so neither
-                // its advance nor its bounding box matches the text around it, and
-                // its ascent reaches far above the baseline - AppleColorEmoji sets
-                // it at about 1.25 em. Measuring its frame from that ascent puts
-                // the frame where the glyph is not: the ink lands lower and taller
-                // than the frame says, the line's runs no longer share a box, and
-                // the box the line occupies spills into the next one.
-                //
-                // Give it the line's em box instead, and centre its ink in it, the
-                // way the vertical layout already does. The flipped draw path puts
-                // the ink at
-                // [position.y - boundingRect.maxY - boundingRect.height,
-                //  position.y - boundingRect.maxY], hence the y below.
-                let boundingRect = currentRun.boundingRect
-                let emTop = y - emAscent
-                let inkTop = emTop + (context.adjustFontSize - boundingRect.height) * 0.5
-                currentRun.position = .init(
-                    x: posX,
-                    y: inkTop + boundingRect.height + boundingRect.maxY)
-                currentRun.frame = .init(
-                    x: x,
-                    y: emTop,
-                    width: width,
-                    height: context.adjustFontSize)
-            }
-            else {
-                currentRun.position = .init(x: posX, y: y)
-                currentRun.frame = .init(
-                    x: x, 
-                    y: y - context.fontManager.ascent(fontId: currentRun.fontId, size: context.adjustFontSize), 
-                    width: width, 
-                    height: context.adjustFontSize * context.fontManager.fontScale(fontId: currentRun.fontId))
-            }
-        }
-        
-        // Update the run in the array
-        context.runs[runId] = currentRun
-    }
-    
-    private func layoutRunTbRl() {
-        // Get local reference to current run
-        var currentRun = context.runs[runId]
-        
-        // Set line
-        currentRun.line = context.lineCount
-        
-        // For new line
-        if currentRun.isNewline {
-            // Layout run with 0 height
-            currentRun.position = .init(
-                x: x, 
-                y: y + context.adjustFontSize - context.fontManager.descent(fontId: currentRun.fontId, size: context.adjustFontSize))
-            currentRun.frame = .init(
-                x: x, 
-                y: y, 
-                width: context.fontSize, 
-                height: 0)
-        }
-        // For clockwise
-        else if context.isClockwise(run: currentRun) {
-            // Cache frequently accessed values
-            let advanceWidth = currentRun.advance.width
-            
-            // Layout run in clockwise
-            var posY = y
-            var height = advanceWidth
-            if context.isFixedWidth {
-                posY += (context.fontSize - advanceWidth) * 0.5
-                height = context.fontSize
-            }
-            
-            currentRun.position = .init(
-                x: x + context.fontManager.descent(fontId: currentRun.fontId, size: context.adjustFontSize), 
-                y: posY)
-            currentRun.frame = .init(
-                x: x, 
-                y: y, 
-                width: context.adjustFontSize, 
-                height: height)
-        }
-        // For not clockwise
-        else {
-            // Cache frequently accessed values
-            let punctuation = currentRun.punctuation
-            let fontId = currentRun.fontId
-            let adjustFontSize = context.adjustFontSize
-            
-            // Decide position y and frame height
-            var posY = y + adjustFontSize - context.fontManager.descent(fontId: fontId, size: adjustFontSize)
-            var height = adjustFontSize
-            switch context.punctuationMode {
-            case .whole:
-                // Do nothing
-                break
-            case .half:
-                // Set position y and frame
-                switch punctuation {
-                case .whole:
-                    break
-                case .firstHalf:
-                    height = adjustFontSize * 0.5
-                case .secondHalf:
-                    posY -= adjustFontSize * 0.5
-                    height = adjustFontSize * 0.5
-                case .quarter:
-                    posY -= adjustFontSize * 0.25
-                    height = adjustFontSize * 0.5
-                }
-            case .stone:
-                // Check with prev run. Only within the line - see layoutRunLrTb.
-                if runId > lineStartRunId {
-                    let prevPunctuation = context.runs[runId - 1].punctuation
-                    // For first half and second half, like '」「'
-                    if prevPunctuation == .firstHalf && punctuation == .secondHalf {
-                        posY -= adjustFontSize * 0.5
-                        height = adjustFontSize * 0.5
-                    }
-                    // For second half and second half, like '「「'
-                    else if prevPunctuation == .secondHalf && punctuation == .secondHalf {
-                        posY -= adjustFontSize * 0.5
-                        height = adjustFontSize * 0.5
-                    }
-                    // For quater and second half, like '・「'
-                    else if prevPunctuation == .quarter && punctuation == .secondHalf {
-                        posY -= adjustFontSize * 0.5
-                        height = adjustFontSize * 0.5
-                    }
-                }
-                
-                // Check with next run
-                if runId + 1 < context.runs.count {
-                    let nextPunctuation = context.runs[runId + 1].punctuation
-                    // For first half and first half, like '。」'
-                    if punctuation == .firstHalf && nextPunctuation == .firstHalf {
-                        height = adjustFontSize * 0.5
-                    }
-                    // For first half and quarter, like '」・'
-                    else if punctuation == .firstHalf && nextPunctuation == .quarter {
-                        height = adjustFontSize * 0.5
-                    }
-                }
-            }
-            
-            // Layout run
-            if context.fontManager.needsToFlip(fontId: fontId, glyph: currentRun.glyph) {
-                // An emoji is drawn from its own font at its own scale, so neither
-                // its advance nor its bounding box matches the text around it and
-                // putting it on the baseline would leave it off the grid. Centre
-                // its bounding box in the em box instead, on both axes.
-                // The flipped draw path puts the ink at
-                // [position.y - boundingRect.maxY - boundingRect.height,
-                //  position.y - boundingRect.maxY], hence the y below.
-                let boundingRect = currentRun.boundingRect
-                currentRun.position = .init(
-                    x: x + (adjustFontSize - currentRun.advance.width) * 0.5,
-                    y: y + (adjustFontSize + boundingRect.height) * 0.5 + boundingRect.maxY)
-            }
-            else {
-                currentRun.position = .init(
-                    x: x, 
-                    y: posY)
-            }
-            currentRun.frame = .init(
-                x: x, 
-                y: y, 
-                width: currentRun.advance.width, 
-                height: height)
-        }
-        
-        // Update the run in the array
-        context.runs[runId] = currentRun
-    }
-    
-    private func layoutRun() {
+
         // Switch by direction
         switch context.direction {
-        case .lrTb: layoutRunLrTb()
-        case .tbRl: layoutRunTbRl()
+        case .lrTb: return STLineRoom(start: 0, end: context.renderSize.width)
+        case .tbRl: return STLineRoom(start: 0, end: context.renderSize.height)
         }
     }
-    
+
     //--------------------------------------------------------------//
-    // MARK: - Char and line
+    // MARK: - Paragraph
     //--------------------------------------------------------------//
-    
-    private func goNextLineLrTb() {
-        // For not fixed width
-        if !context.isFixedWidth {
-            // Swtich by punctuation mode
-            switch context.punctuationMode {
-            case .stone:
-                // For second half begin run, like '「'
-                if context.runs[lineStartRunId].punctuation == .secondHalf {
-                    // Set position and frame
-                    let dx = context.runs[lineStartRunId].advance.width * 0.5
-                    var position = context.runs[lineStartRunId].position
-                    position.x -= dx
-                    context.runs[lineStartRunId].position = position
-                    var frame = context.runs[lineStartRunId].frame
-                    frame.size.width = context.runs[lineStartRunId].advance.width * 0.5
-                    context.runs[lineStartRunId].frame = frame
-                    
-                    // Shift rest runs
-                    if lineStartRunId + 1 < self.runId {
-                        for runId in lineStartRunId + 1 ..< self.runId + 1 {
-                            position = context.runs[runId].position
-                            position.x -= dx
-                            context.runs[runId].position = position
-                            frame = context.runs[runId].frame
-                            frame.origin.x -= dx
-                            context.runs[runId].frame = frame
-                        }
+
+    /// The paragraphs of the text: the runs up to and including each newline,
+    /// and those after the last of them
+    private func paragraphRanges() -> [Range<Int>] {
+        var ranges = [Range<Int>]()
+        var start = 0
+        context.runs.withUnsafeBufferPointer { runs in
+            for i in 0 ..< runs.count where runs[i].isNewline {
+                ranges.append(start ..< i + 1)
+                start = i + 1
+            }
+            if start < runs.count {
+                ranges.append(start ..< runs.count)
+            }
+        }
+        return ranges
+    }
+
+    //--------------------------------------------------------------//
+    // MARK: - Block
+    //--------------------------------------------------------------//
+
+    /// Sets the paragraphs into lines, each in the room its block is set in,
+    /// with the lines left empty between the blocks and the boxes round them.
+    ///
+    /// What goes across the lines is counted in whole lines. A space before
+    /// or after a block is laid against the one beside it, the larger of the
+    /// two being left, but not across the edge of a box: what is inside a box
+    /// stays inside it. A space at the very beginning or the very end of the
+    /// text is left out, as there is nothing for it to keep apart
+    private func layoutBlocks(with layouter: STParagraphLayouter, room: STLineRoom) {
+        let blocks = context.blocks
+        let containers = context.containers
+        let em = context.adjustFontSize
+        let pitch = context.adjustLineHeight
+        let gap = pitch - em
+
+        var blockIndex = -1
+        var previous: STLayoutBlock?
+        var openContainers = [Int]()
+        var openBoxes = [Int: PendingBox]()
+        var pendingSpace = 0
+        var attachmentSkip = 0
+        var isAtStart = true
+        let floats = context.floats
+        var floatIndex = 0
+
+        // Which of the figures put so far were put inside each box, by the
+        // figures' places in `layouter.exclusions`
+        var floatContainers = [[Int]]()
+
+        // The table being set: where its columns and rows are, so far as it
+        // has come, the cell being set, and where each cell set so far ends
+        struct OpenTable {
+            var id: Int
+            var columnBoundaries: [CGFloat]
+            var rowTops: [CGFloat]
+            var finishedRows: Int
+            var cellEnds: [CGFloat?]
+            var cellIndex: Int
+            var firstLine: Int
+        }
+        let tables = context.tables
+        var openTable: OpenTable?
+
+        // How far in from either end of the room the blocks inside a run of
+        // boxes are set, and the boxes themselves
+        func inset(of containerIds: [Int]) -> (start: CGFloat, end: CGFloat) {
+            var inset: (start: CGFloat, end: CGFloat) = (0, 0)
+            for id in containerIds {
+                let style = containers[id]
+                inset.start += (style.startMargin + style.startPadding) * em
+                inset.end += (style.endMargin + style.endPadding) * em
+            }
+            return inset
+        }
+
+        // Where the next line would begin, the lines to be skipped counted in.
+        // At the end of the text, the line after the one being set
+        var isAtEnd = false
+        func cursor(_ skip: Int) -> CGFloat {
+            let next = isAtEnd ? layouter.currentLineBlock + pitch : layouter.nextLineBlock
+            return next + CGFloat(skip) * pitch
+        }
+
+        // The lines to be skipped for the next line to begin past the
+        // figures given
+        func clearSkip(_ skip: Int, past isCleared: (Int) -> Bool) -> Int {
+            var skip = skip
+            for (index, exclusion) in layouter.exclusions.enumerated() where isCleared(index) {
+                while exclusion.blockEnd > cursor(skip) + 0.001 {
+                    skip += 1
+                }
+            }
+            return skip
+        }
+
+        // The lines to be skipped for the next line to begin at a place
+        func skipLines(to place: CGFloat) -> Int {
+            Int(((place - cursor(0)) / pitch).rounded())
+        }
+
+        // Ends the cell being set where the next line would begin
+        func finishCell(skip: Int) {
+            guard let table = openTable else { return }
+            let style = tables[table.id].style
+            openTable?.cellEnds[table.cellIndex] = cursor(skip) + CGFloat(style.cellPaddingAfter) * pitch
+        }
+
+        // Ends the rows before the one given: each as far on as the furthest
+        // of the cells that end in it, and a line at least
+        func finishRows(before row: Int) {
+            guard var table = openTable else { return }
+            let layoutTable = tables[table.id]
+            let style = layoutTable.style
+            let least = CGFloat(style.cellPaddingBefore + 1 + style.cellPaddingAfter) * pitch
+            while table.finishedRows < min(row, layoutTable.rowCount) {
+                let k = table.finishedRows
+                var end = table.rowTops[k] + least
+                for (index, cell) in layoutTable.cells.enumerated() where cell.row + cell.rowSpan - 1 == k {
+                    if let cellEnd = table.cellEnds[index] {
+                        end = max(end, cellEnd)
                     }
                 }
-                
-                // For first half end run, link '。'
-                if context.runs[runId].punctuation == .firstHalf {
-                    // Set frame
-                    var frame = context.runs[runId].frame
-                    frame.size.width = context.runs[runId].advance.width * 0.5
-                    context.runs[runId].frame = frame
+                table.rowTops[k + 1] = end
+                table.finishedRows += 1
+            }
+            openTable = table
+        }
+
+        // Ends the table, where its rows end, and goes on past it
+        func closeTable(skip: inout Int) {
+            guard openTable != nil else { return }
+            finishCell(skip: skip)
+            finishRows(before: .max)
+            guard let table = openTable else { return }
+            let end = table.rowTops[table.finishedRows]
+            pendingTables.append(PendingTable(
+                tableId: table.id, columnBoundaries: table.columnBoundaries,
+                rowTops: Array(table.rowTops[0 ... table.finishedRows]), firstLine: table.firstLine
+            ))
+            openTable = nil
+            skip = skipLines(to: end)
+            pendingSpace = tables[table.id].style.spaceAfter
+        }
+
+        // Closes the boxes from the one given inwards
+        func closeBoxes(downTo count: Int, skip: inout Int, lastLine: Int) {
+            while openContainers.count > count {
+                let id = openContainers.removeLast()
+                let style = containers[id]
+
+                // What is left inside it stays inside it, the figures put in
+                // it as well
+                skip += pendingSpace
+                skip = clearSkip(skip) { floatContainers[$0].contains(id) }
+                skip += style.paddingAfter
+                pendingSpace = style.spaceAfter
+                if var box = openBoxes.removeValue(forKey: id) {
+                    box.blockEnd = cursor(skip) - gap * 0.5
+                    box.lastLine = lastLine
+                    pendingBoxes.append(box)
                 }
-            default: break
             }
         }
-        
-        // Go next line
-        x = minX
-        y += context.adjustLineHeight
-        tmpX = nil
-    }
-    
-    private func goNextLineTbRl() {
-        // For not fixed width
-        if !context.isFixedWidth {
-            // Swtich by punctuation mode
-            switch context.punctuationMode {
-            case .stone:
-                // For second half begin run, like '「'
-                if context.runs[lineStartRunId].punctuation == .secondHalf {
-                    // Set position and frame
-                    let dy = context.adjustFontSize * 0.5
-                    var position = context.runs[lineStartRunId].position
-                    position.y -= dy
-                    context.runs[lineStartRunId].position = position
-                    var frame = context.runs[lineStartRunId].frame
-                    frame.size.height = context.adjustFontSize * 0.5
-                    context.runs[lineStartRunId].frame = frame
-                    
-                    // Shift rest runs
-                    if lineStartRunId + 1 < self.runId {
-                        for runId in lineStartRunId + 1 ..< self.runId + 1 {
-                            position = context.runs[runId].position
-                            position.y -= dy
-                            context.runs[runId].position = position
-                            frame = context.runs[runId].frame
-                            frame.origin.y -= dy
-                            context.runs[runId].frame = frame
-                        }
+
+        for runIdRange in paragraphRanges() {
+            // Find the block the paragraph stands in
+            var isBlockStart = false
+            while blockIndex + 1 < blocks.count, blocks[blockIndex + 1].charStart <= runIdRange.lowerBound {
+                blockIndex += 1
+                isBlockStart = true
+            }
+
+            // Begin the block
+            if isBlockStart, blockIndex >= 0 {
+                let block = blocks[blockIndex]
+                var skip = attachmentSkip
+                attachmentSkip = 0
+                var isCellStart = false
+
+                // Leave the table it does not stand in, or go on to the next
+                // cell: at the top of its row, which the rows before it end
+                // at
+                if let table = openTable, block.tableId != table.id {
+                    closeTable(skip: &skip)
+                    previous = nil
+                }
+                else if let table = openTable, block.cellIndex != table.cellIndex {
+                    finishCell(skip: skip)
+                    let cell = tables[table.id].cells[block.cellIndex]
+                    finishRows(before: cell.row)
+                    if let table = openTable {
+                        skip = skipLines(to: table.rowTops[cell.row] + CGFloat(tables[table.id].style.cellPaddingBefore) * pitch)
                     }
+                    openTable?.cellIndex = block.cellIndex
+                    previous = nil
+                    pendingSpace = 0
+                    isCellStart = true
                 }
-                
-                // For first half end run, link '。'
-                if context.runs[runId].punctuation == .firstHalf {
-                    // Set frame
-                    var frame = context.runs[runId].frame
-                    frame.size.height = context.adjustFontSize * 0.5
-                    context.runs[runId].frame = frame
+
+                // Lay the space after the block before against this one
+                if let previous = previous {
+                    pendingSpace = max(pendingSpace, previous.style.spaceAfter)
                 }
-            default: break
+
+                // Leave the boxes it does not stand in
+                var common = 0
+                while common < openContainers.count, common < block.containerIds.count,
+                      openContainers[common] == block.containerIds[common] {
+                    common += 1
+                }
+                closeBoxes(downTo: common, skip: &skip, lastLine: context.lineCount - 1)
+
+                // Go into the boxes it stands in
+                for (depth, id) in block.containerIds.enumerated().dropFirst(common) {
+                    let style = containers[id]
+                    pendingSpace = max(pendingSpace, style.spaceBefore)
+                    skip += isAtStart ? 0 : pendingSpace
+                    pendingSpace = 0
+                    isAtStart = false
+
+                    let outer = inset(of: Array(block.containerIds.prefix(depth)))
+                    openBoxes[id] = PendingBox(
+                        containerId: id,
+                        depth: depth,
+                        blockStart: cursor(skip) - gap * 0.5,
+                        blockEnd: 0,
+                        inlineStart: room.start + outer.start + style.startMargin * em,
+                        inlineEnd: room.end - outer.end - style.endMargin * em,
+                        firstLine: context.lineCount,
+                        lastLine: context.lineCount
+                    )
+                    openContainers.append(id)
+                    skip += style.paddingBefore
+                }
+
+                // Begin a table: past every figure, with its columns as wide
+                // as they come to in the room
+                if block.tableId >= 0, openTable == nil {
+                    let table = tables[block.tableId]
+                    pendingSpace = max(pendingSpace, table.style.spaceBefore)
+                    skip += isAtStart ? 0 : pendingSpace
+                    pendingSpace = 0
+                    isAtStart = false
+                    skip = clearSkip(skip) { _ in true }
+
+                    let outer = inset(of: table.containerIds)
+                    var rowTops = [CGFloat](repeating: 0, count: table.rowCount + 1)
+                    rowTops[0] = cursor(skip)
+                    openTable = OpenTable(
+                        id: block.tableId,
+                        columnBoundaries: columnBoundaries(
+                            of: block.tableId, from: room.start + outer.start, to: room.end - outer.end
+                        ),
+                        rowTops: rowTops,
+                        finishedRows: 0,
+                        cellEnds: [CGFloat?](repeating: nil, count: table.cells.count),
+                        cellIndex: block.cellIndex,
+                        firstLine: context.lineCount
+                    )
+                    let cell = table.cells[block.cellIndex]
+                    finishRows(before: cell.row)
+                    if let openTable = openTable {
+                        skip = skipLines(to: openTable.rowTops[cell.row] + CGFloat(table.style.cellPaddingBefore) * pitch)
+                    }
+                    isCellStart = true
+                }
+
+                // And the space before the block itself, which a block that
+                // begins a cell has none of
+                if isCellStart {
+                    pendingSpace = 0
+                }
+                else {
+                    pendingSpace = max(pendingSpace, block.style.spaceBefore)
+                    skip += isAtStart ? 0 : pendingSpace
+                    pendingSpace = 0
+                }
+                isAtStart = false
+
+                // Begin past the figures it is not to run around
+                if block.style.clear != .none, block.tableId < 0 {
+                    let exclusions = layouter.exclusions
+                    skip = clearSkip(skip) { block.style.clear.clears(exclusions[$0].side) }
+                }
+
+                // Put the figures it is set beside
+                while floatIndex < floats.count, floats[floatIndex].charIndex < block.contentStart {
+                    let float = floats[floatIndex]
+                    floatIndex += 1
+                    guard float.charIndex >= block.charStart else { continue }
+                    let outer = inset(of: float.containerIds)
+                    putFloat(
+                        float, at: cursor(skip),
+                        inlineStart: room.start + outer.start, inlineEnd: room.end - outer.end,
+                        layouter: layouter
+                    )
+                    floatContainers.append(float.containerIds)
+                }
+
+                // Begin it, in its cell where it stands in a table
+                var blockInset = inset(of: block.containerIds)
+                if let table = openTable, block.tableId == table.id {
+                    let cell = tables[table.id].cells[block.cellIndex]
+                    let padding = tables[table.id].style.cellPadding * em
+                    blockInset = (
+                        table.columnBoundaries[cell.column] + padding - room.start,
+                        room.end - table.columnBoundaries[cell.column + cell.columnSpan] + padding
+                    )
+                }
+                layouter.beginParagraph(
+                    roomInset: (
+                        blockInset.start + block.style.startIndent * em,
+                        blockInset.end + block.style.endIndent * em
+                    ),
+                    firstLineIndent: block.style.firstLineIndent * em,
+                    textAlign: block.style.textAlign ?? context.textAlign,
+                    skipLines: skip
+                )
+
+                // A block set on lines of its own takes as many more as it
+                // reaches over
+                if block.isAttachment, block.contentStart < context.runs.count {
+                    let size = context.runs[block.contentStart].advance
+                    let length = isVertical ? size.width : size.height
+                    attachmentSkip = Int(ceil(max(length - em, 0) / pitch - 0.0001))
+                }
+                previous = block
+            }
+
+            layouter.layout(runIdRange: runIdRange)
+        }
+
+        // Close what is left open at the end, and end past every figure.
+        // The next line is then the one after the line being set
+        isAtEnd = true
+        var skip = attachmentSkip
+        closeTable(skip: &skip)
+        pendingSpace = 0
+        closeBoxes(downTo: 0, skip: &skip, lastLine: context.lineCount)
+        for exclusion in layouter.exclusions {
+            while exclusion.blockEnd > cursor(skip) - gap + 0.001 {
+                skip += 1
             }
         }
-        
-        // Go next line
-        x -= context.adjustLineHeight
-        y = 0
-        tmpX = nil
+        trailingSkip = skip
     }
-    
-    private func goNextLine() {
-        // Process kinsoku
-        processNotEndingAndStarting()
-        
-        // Switch by direction
-        switch context.direction {
-        case .lrTb: goNextLineLrTb()
-        case .tbRl: goNextLineTbRl()
-        }
-        
-        // Increment line count
-        context.lineCount += 1
-        lineStartRunId = runId + 1
-    }
-    
-    private func goNextCharLrTb() {
-        // Cache current run reference
-        let currentRun = context.runs[runId]
-        
-        // Move position
-        if context.isFixedWidth {
-            x += context.fontSize
-        }
-        else {
-            x += currentRun.frame.width
-        }
-        
-        // Check next run
-        if runId + 1 < context.runs.count {
-            // Cache current and next run data
-            let tokenId = currentRun.tokenId
-            let nextRun = context.runs[runId + 1]
-            let nextTokenId = nextRun.tokenId
-            
-            // Check with token advance
-            if tokenId != nextTokenId {
-                if x + context.advance(token: context.tokens[nextTokenId]) > maxX {
-                    // Go next line
-                    goNextLine()
-                }
-            }
-            // Check with run advance
-            else {
-                if x + nextRun.advance.width > maxX {
-                    // Go next line
-                    goNextLine()
-                }
-            }
-        }
-    }
-    
-    private func goNextCharTbRl() {
-        // Cache current run reference
-        let currentRun = context.runs[runId]
-        
-        // Check tate chu yoko
-        if context.isTateChuYoko(run: currentRun) {
-            // For not last
-            guard context.isLastInToken(run: currentRun) else {
-                // Keep current x
-                if tmpX == nil { tmpX = x }
-                
-                // Move position
-                x += currentRun.frame.width
-                return
-            }
-            
-            // Restore x
-            if tmpX != nil {
-                x = tmpX!
-                tmpX = nil
-            }
-        }
-        
-        // Move position
-        if context.isFixedWidth {
-            y += context.fontSize
-        }
-        else {
-            y += currentRun.frame.height
-        }
-        
-        // For new line
-        if currentRun.isNewline {
-            // Go next line
-            goNextLine()
-            return
-        }
-        
-        // Check next run
-        if runId + 1 < context.runs.count {
-            // Cache current and next run data
-            let tokenId = currentRun.tokenId
-            let nextRun = context.runs[runId + 1]
-            let nextTokenId = nextRun.tokenId
-            
-            // Check with token advance
-            if tokenId != nextTokenId {
-                if y + context.advance(token: context.tokens[nextTokenId]) > maxY {
-                    // Go next line
-                    goNextLine()
-                }
-            }
-            // Check with font size
-            else {
-                if y + context.adjustFontSize > maxY {
-                    // Go next line
-                    goNextLine()
-                }
-            }
-        }
-    }
-    
-    private func goNextChar() {
-        // Switch by direction
-        switch context.direction {
-        case .lrTb: goNextCharLrTb()
-        case .tbRl: goNextCharTbRl()
-        }
-    }
-    
+
     //--------------------------------------------------------------//
-    // MARK: - Process kinshoku
+    // MARK: - Table
     //--------------------------------------------------------------//
-    
-    private func processNotEndingAndStartingForHanging() {
-        // For new line
-        guard !context.runs[runId].isNewline else { return }
-        
-        // Decide next line start run
-        var nextStartRun: STRun?
-        if runId < context.runs.count {
-            if runId + 1 < context.runs.count {
-                nextStartRun = context.runs[runId + 1]
+
+    /// How long the text of a cell is along the line: on one line, as long
+    /// as its longest paragraph; broken wherever it can be, as long as its
+    /// longest word
+    private func measure(cell: STLayoutCell, of table: STLayoutTable) -> (min: CGFloat, max: CGFloat) {
+        let em = context.adjustFontSize
+        let runs = context.runs
+        let range = cell.charRange.clamped(to: 0 ..< runs.count)
+
+        // How long a run is along the line, a reading counting for nothing
+        func length(_ run: STRun) -> CGFloat {
+            guard !run.isNewline, !run.flags.contains(.rubyText) else { return 0 }
+            if isVertical {
+                return run.flags.contains(.attachment) ? run.advance.height : em * run.fontScale
             }
+            return run.advance.width
         }
-        
-        // For hanging
-        if let run = nextStartRun, run.flags.contains(.hanging) {
-            // Increment run ID
-            runId += 1
-            
-            // Layout run
-            layoutRun()
-            
-            // Let the hanging run be drawn past the end of the line. The render
-            // size is left alone: it is what the following lines break at, and
-            // growing it for every hanging run let them take more characters as
-            // the text went on, out of the grid of the manuscript paper
-            hangingOverhang = context.fontSize * 0.25
+
+        // The paragraph styles of its blocks, to count their indents in
+        var indent: CGFloat = 0
+        for block in context.blocks where block.tableId >= 0 && range.contains(block.charStart) {
+            let style = block.style
+            indent = max(indent, (style.startIndent + style.endIndent + max(style.firstLineIndent, 0)) * em)
         }
-    }
-    
-    private func processNotEndingAndStarting() {
-        // Check features
-        guard !context.isFixedWidth else {
-            processNotEndingAndStartingForHanging()
-            return
-        }
-        guard context.isKinsokuAvailable else { return }
-        
-        // For new line
-        guard !context.runs[runId].isNewline else { return }
-        
-        // Declare closure for decrease run ID
-        let decreaseRunId: (() -> Void) = {
-            // Get token at prev run ID
-            let tokenId = self.context.runs[self.runId - 1].tokenId
-            let token = self.context.tokens[tokenId]
-            
-            // Decrease run ID
-            self.runId = token.runIdRange.lowerBound - 1
-            if self.runId < self.lineStartRunId {
-                self.runId = self.lineStartRunId
+
+        var longestLine: CGFloat = 0
+        var longestToken: CGFloat = 0
+        var line: CGFloat = 0
+        var token: CGFloat = 0
+        var tokenId = -1
+        for runId in range {
+            let run = runs[runId]
+            if run.tokenId != tokenId {
+                longestToken = max(longestToken, token)
+                token = 0
+                tokenId = run.tokenId
             }
-        }
-        
-        // Process not ending and stataring
-        while runId > lineStartRunId {
-            // Decide line end and next line start run
-            var endRun: STRun?
-            var nextStartRun: STRun?
-            if runId < context.runs.count {
-                endRun = context.runs[runId]
-                if runId + 1 < context.runs.count {
-                    nextStartRun = context.runs[runId + 1]
-                }
-            }
-            
-            // For not ending or starting
-            if let run = endRun, run.flags.contains(.notEnding) {
-                // Decrease run ID
-                decreaseRunId()
+            if run.isNewline {
+                longestLine = max(longestLine, line)
+                line = 0
                 continue
             }
-            
-            // For not starting
-            if let run = nextStartRun, run.flags.contains(.notStarting) {
-                // Decrease run ID
-                decreaseRunId()
-                continue
+            let runLength = length(run)
+            line += runLength
+            token += runLength
+        }
+        longestLine = max(longestLine, line)
+        longestToken = max(longestToken, token)
+        return (longestToken + indent, longestLine + indent)
+    }
+
+    /// Where the columns of a table begin, and the last ends, along the
+    /// lines of the room given.
+    ///
+    /// A column of a width of its own has it. The rest share what is left:
+    /// each is as wide as its widest line where they all fit, and where they
+    /// do not, as wide as its longest word and as much more as there is room
+    /// for, shared out by how much more each would take
+    private func columnBoundaries(of tableId: Int, from start: CGFloat, to end: CGFloat) -> [CGFloat] {
+        let table = context.tables[tableId]
+        let style = table.style
+        let em = context.adjustFontSize
+        let count = table.columnCount
+        let padding = style.cellPadding * em * 2
+        let room = max(end - start, 0)
+
+        // What the text of the cells asks of each column. A cell over more
+        // than one column asks it of them all, shared out evenly where they
+        // do not give it already
+        var mins = [CGFloat](repeating: padding + em, count: count)
+        var maxes = mins
+        let measures = table.cells.map { measure(cell: $0, of: table) }
+        for (cell, measure) in zip(table.cells, measures) where cell.columnSpan == 1 && cell.column < count {
+            mins[cell.column] = max(mins[cell.column], measure.min + padding)
+            maxes[cell.column] = max(maxes[cell.column], measure.max + padding)
+        }
+        for (cell, measure) in zip(table.cells, measures) where cell.columnSpan > 1 {
+            let columns = cell.column ..< min(cell.column + cell.columnSpan, count)
+            guard !columns.isEmpty else { continue }
+            let share = CGFloat(columns.count)
+            let minShort = measure.min + padding - columns.reduce(0) { $0 + mins[$1] }
+            let maxShort = measure.max + padding - columns.reduce(0) { $0 + maxes[$1] }
+            for column in columns {
+                if minShort > 0 { mins[column] += minShort / share }
+                if maxShort > 0 { maxes[column] += maxShort / share }
             }
-            
-            break
+        }
+
+        // The columns of widths of their own
+        var widths = [CGFloat](repeating: 0, count: count)
+        var autoColumns = [Int]()
+        for column in 0 ..< count {
+            switch style.column(column).width {
+            case .auto: autoColumns.append(column)
+            case .fixed(let width): widths[column] = width * em
+            case .fraction(let fraction): widths[column] = fraction * room
+            }
+        }
+
+        // And the rest. Where they do not all fit, a column whose widest
+        // line fits in an even share of what is left is given it whole,
+        // until none of those left does
+        var left = max(room - widths.reduce(0, +), 0)
+        if !style.fillsWidth, autoColumns.reduce(0, { $0 + maxes[$1] }) > left {
+            var isSettled = false
+            while !isSettled, !autoColumns.isEmpty {
+                isSettled = true
+                let share = left / CGFloat(autoColumns.count)
+                for column in autoColumns where maxes[column] <= share {
+                    widths[column] = maxes[column]
+                    left -= maxes[column]
+                    isSettled = false
+                }
+                autoColumns.removeAll { widths[$0] > 0 }
+            }
+        }
+        let sumMin = autoColumns.reduce(0) { $0 + mins[$1] }
+        let sumMax = autoColumns.reduce(0) { $0 + maxes[$1] }
+        for column in autoColumns {
+            if sumMax <= left {
+                widths[column] = style.fillsWidth && sumMax > 0 ? maxes[column] * left / sumMax : maxes[column]
+            }
+            else if sumMin < left {
+                widths[column] = mins[column] + (maxes[column] - mins[column]) * (left - sumMin) / (sumMax - sumMin)
+            }
+            else {
+                widths[column] = mins[column]
+            }
+        }
+
+        var boundaries = [start]
+        for width in widths {
+            boundaries.append(boundaries[boundaries.count - 1] + width)
+        }
+        return boundaries
+    }
+
+    /// Puts the tables where their lines came to be, leaving out those whose
+    /// first line is not shown
+    private func makeTableBoxes() {
+        guard !pendingTables.isEmpty else {
+            context.tableBoxes = []
+            return
+        }
+
+        let em = context.adjustFontSize
+        let gap = context.adjustLineHeight - em
+        let shownLines = shownLineCount
+
+        // A place across the lines, and along them, in the page's terms
+        func rect(blockStart: CGFloat, blockEnd: CGFloat, inlineStart: CGFloat, inlineEnd: CGFloat) -> CGRect {
+            switch context.direction {
+            case .lrTb:
+                return CGRect(
+                    x: inlineStart, y: blockStart - emAscent + blockShift,
+                    width: inlineEnd - inlineStart, height: blockEnd - blockStart
+                )
+            case .tbRl:
+                return CGRect(
+                    x: -blockEnd + em + blockShift, y: inlineStart,
+                    width: blockEnd - blockStart, height: inlineEnd - inlineStart
+                )
+            }
+        }
+
+        var boxes = [STTableBox]()
+        for pending in pendingTables where pending.firstLine < shownLines {
+            let table = context.tables[pending.tableId]
+            let rows = pending.rowTops.count - 1
+            let columns = pending.columnBoundaries.count - 1
+            guard rows > 0, columns > 0 else { continue }
+            var cells = [STTableCellBox]()
+            for cell in table.cells where cell.row < rows && cell.column < columns {
+                let lastRow = min(cell.row + cell.rowSpan, rows)
+                let lastColumn = min(cell.column + cell.columnSpan, columns)
+                cells.append(STTableCellBox(
+                    rect: rect(
+                        blockStart: pending.rowTops[cell.row] - gap * 0.5,
+                        blockEnd: pending.rowTops[lastRow] - gap * 0.5,
+                        inlineStart: pending.columnBoundaries[cell.column],
+                        inlineEnd: pending.columnBoundaries[lastColumn]
+                    ),
+                    row: cell.row,
+                    column: cell.column,
+                    rowSpan: lastRow - cell.row,
+                    columnSpan: lastColumn - cell.column,
+                    isHeader: cell.row < table.headerRowCount,
+                    backgroundColor: cell.backgroundColor
+                ))
+            }
+            boxes.append(STTableBox(
+                rect: rect(
+                    blockStart: pending.rowTops[0] - gap * 0.5,
+                    blockEnd: pending.rowTops[rows] - gap * 0.5,
+                    inlineStart: pending.columnBoundaries[0],
+                    inlineEnd: pending.columnBoundaries[columns]
+                ),
+                style: table.style,
+                rowCount: rows,
+                columnCount: columns,
+                cells: cells
+            ))
+        }
+        context.tableBoxes = boxes
+    }
+
+    /// Puts a figure the text runs around against an end of the room, at a
+    /// place across the lines, or further on where the figures already put
+    /// leave it no room there; and keeps the text out of it
+    private func putFloat(
+        _ float: STLayoutFloat,
+        at blockStart: CGFloat,
+        inlineStart roomStart: CGFloat,
+        inlineEnd roomEnd: CGFloat,
+        layouter: STParagraphLayouter
+    ) {
+        let em = context.adjustFontSize
+        let pitch = context.adjustLineHeight
+        let size = context.runs[float.charIndex].advance
+        let inlineLength = isVertical ? size.height : size.width
+        let blockLength = isVertical ? size.width : size.height
+
+        // As many whole lines as it reaches over
+        let lines = 1 + Int(ceil(max(blockLength - em, 0) / pitch - 0.0001))
+        let extent = CGFloat(lines - 1) * pitch + em
+
+        // Find the first line it fits beside the figures already there
+        var top = blockStart
+        var start = roomStart
+        var end = roomEnd
+        for _ in 0 ..< STParagraphLayouter.maxExclusionSkip {
+            let overlapping = layouter.exclusions.filter { $0.overlaps(blockStart: top, blockEnd: top + extent) }
+            start = roomStart
+            end = roomEnd
+            for exclusion in overlapping {
+                switch exclusion.side {
+                case .start: start = max(start, exclusion.inlineEnd)
+                case .end: end = min(end, exclusion.inlineStart)
+                }
+            }
+            guard end - start < inlineLength - 0.001, let nextEnd = overlapping.map(\.blockEnd).min() else { break }
+
+            // Go on past the first of them to end
+            repeat { top += pitch } while top < nextEnd - 0.001
+        }
+
+        // Put it, and keep the text out of it and its margin
+        let margin = float.margin * em
+        let inlinePosition: CGFloat
+        let exclusion: STExclusion
+        switch float.side {
+        case .start:
+            inlinePosition = start
+            exclusion = STExclusion(
+                side: .start, inlineStart: start, inlineEnd: start + inlineLength + margin,
+                blockStart: top, blockEnd: top + extent
+            )
+        case .end:
+            inlinePosition = end - inlineLength
+            exclusion = STExclusion(
+                side: .end, inlineStart: end - inlineLength - margin, inlineEnd: end,
+                blockStart: top, blockEnd: top + extent
+            )
+        }
+        layouter.exclusions.append(exclusion)
+        pendingFloats.append(PendingFloat(
+            runId: float.charIndex,
+            inlineStart: inlinePosition,
+            inlineLength: inlineLength,
+            blockStart: top + (extent - blockLength) * 0.5,
+            blockLength: blockLength,
+            extentStart: top,
+            extentEnd: top + extent
+        ))
+    }
+
+    /// Puts the figures the text runs around where they were put, as the
+    /// frames of their runs
+    private func makeFloatFrames() {
+        let em = context.adjustFontSize
+        for float in pendingFloats {
+            let rect: CGRect
+            switch context.direction {
+            case .lrTb:
+                rect = CGRect(
+                    x: float.inlineStart,
+                    y: float.blockStart - emAscent + blockShift,
+                    width: float.inlineLength,
+                    height: float.blockLength
+                )
+            case .tbRl:
+                rect = CGRect(
+                    x: -(float.blockStart + float.blockLength) + em + blockShift,
+                    y: float.inlineStart,
+                    width: float.blockLength,
+                    height: float.inlineLength
+                )
+            }
+            context.runs[float.runId].position = rect.origin
+            context.runs[float.runId].frame = rect
         }
     }
-    
+
+    /// Puts the boxes round the blocks where the lines they hold came to be,
+    /// leaving out those that draw nothing and those whose lines are not shown
+    private func makeBlockBoxes() {
+        guard !pendingBoxes.isEmpty else {
+            context.blockBoxes = []
+            return
+        }
+
+        let em = context.adjustFontSize
+        let shownLines = shownLineCount
+        var boxes = [STBlockBox]()
+        for box in pendingBoxes.sorted(by: { ($0.depth, $0.firstLine) < ($1.depth, $1.firstLine) }) {
+            let style = context.containers[box.containerId]
+            guard style.isDrawn, box.firstLine < shownLines else { continue }
+
+            // Down to the last line shown, where it goes on past it
+            var blockEnd = box.blockEnd
+            if box.lastLine >= shownLines, shownLines - 1 < lineSkips.count, shownLines > 0 {
+                let lastShown = shownLines - 1
+                let pitch = context.adjustLineHeight
+                blockEnd = CGFloat(lastShown + lineSkips[lastShown]) * pitch + em + (pitch - em) * 0.5
+            }
+
+            let rect: CGRect
+            switch context.direction {
+            case .lrTb:
+                rect = CGRect(
+                    x: box.inlineStart,
+                    y: box.blockStart - emAscent + blockShift,
+                    width: box.inlineEnd - box.inlineStart,
+                    height: blockEnd - box.blockStart
+                )
+            case .tbRl:
+                rect = CGRect(
+                    x: -blockEnd + em + blockShift,
+                    y: box.inlineStart,
+                    width: blockEnd - box.blockStart,
+                    height: box.inlineEnd - box.inlineStart
+                )
+            }
+            boxes.append(STBlockBox(rect: rect, style: style, depth: box.depth, lineRange: box.firstLine ..< box.lastLine + 1))
+        }
+        context.blockBoxes = boxes
+    }
+
+    //--------------------------------------------------------------//
+    // MARK: - Line box
+    //--------------------------------------------------------------//
+
+    /// Gathers the runs of each line, once the lines are all set.
+    ///
+    /// Every line is kept, the empty one after a newline that ends the text
+    /// as well: a caret can stand on it
+    private func collectLineBoxes(rooms: [STLineRoom]) {
+        let lineCount = context.lineCount
+        let runCount = context.runs.count
+
+        // Find the first and the last run of each line. The runs are set in
+        // order, so the lines they are on only ever go up
+        var lowers = [Int](repeating: -1, count: lineCount)
+        var uppers = [Int](repeating: -1, count: lineCount)
+        context.runs.withUnsafeBufferPointer { runs in
+            for i in 0 ..< runs.count {
+                let line = runs[i].line
+                guard line >= 0, line < lineCount else { continue }
+                if lowers[line] == -1 { lowers[line] = i }
+                uppers[line] = i
+            }
+        }
+
+        // Make the lines. Each line's em box stands a line pitch on from the
+        // one before it
+        let pitch = context.adjustLineHeight
+        let emSize = context.adjustFontSize
+        let fallbackRoom = lineRoom()
+        var boxes = [STLineBox]()
+        boxes.reserveCapacity(lineCount)
+        for line in 0 ..< lineCount {
+            let runIdRange = lowers[line] == -1 ? runCount ..< runCount : lowers[line] ..< uppers[line] + 1
+            boxes.append(STLineBox(
+                runIdRange: runIdRange,
+                blockStart: CGFloat(line + (line < lineSkips.count ? lineSkips[line] : 0)) * pitch,
+                blockSize: emSize,
+                room: line < rooms.count ? rooms[line] : fallbackRoom
+            ))
+        }
+        lineBoxes = boxes
+    }
+
     //--------------------------------------------------------------//
     // MARK: - Post layout
     //--------------------------------------------------------------//
-    
+
     private func shiftPositionLrTb() {
         // Shift against the grid the lines sit on, not against the run frames.
         //
@@ -660,7 +929,7 @@ public class STLayout {
 
         // The grid the lines sit on
         let gridTop = -emAscent
-        let gridBottom = gridTop + lineHeight * CGFloat(context.lineCount)
+        let gridBottom = gridTop + lineHeight * CGFloat(totalBlockLines)
 
         // How far the glyphs actually reach. A font whose ascent is taller than
         // the one the grid is measured from would otherwise be cut at the top, so
@@ -676,6 +945,21 @@ public class STLayout {
             inkBottom = max(inkBottom, run.frame.maxY)
         }
 
+        // And how far the boxes round the blocks reach, and the figures
+        for box in pendingBoxes {
+            inkTop = min(inkTop, box.blockStart - emAscent)
+            inkBottom = max(inkBottom, box.blockEnd - emAscent)
+        }
+        for float in pendingFloats {
+            inkTop = min(inkTop, float.blockStart - emAscent)
+            inkBottom = max(inkBottom, float.blockStart + float.blockLength - emAscent)
+        }
+        let halfGap = (lineHeight - context.adjustFontSize) * 0.5
+        for table in pendingTables {
+            inkTop = min(inkTop, (table.rowTops.first ?? 0) - halfGap - emAscent)
+            inkBottom = max(inkBottom, (table.rowTops.last ?? 0) - halfGap - emAscent)
+        }
+
         let blockTop = min(gridTop, inkTop)
         let blockBottom = max(gridBottom, inkBottom == -CGFloat.greatestFiniteMagnitude ? gridBottom : inkBottom)
         let blockHeight = blockBottom - blockTop
@@ -687,6 +971,7 @@ public class STLayout {
         case .middle: dy = -blockTop + (renderHeight - blockHeight) * 0.5
         case .end: dy = renderHeight - blockBottom
         }
+        blockShift = dy
 
         // Walk the runs in place. Going through context.runs for every element
         // costs a uniqueness check and a bounds check on each access.
@@ -698,58 +983,98 @@ public class STLayout {
             }
         }
     }
-    
-    private func alignTextLrTb(runIdRange: Range<Int>) {
-        // Calc total width. A reading is set over the word rather than beside
+
+    /// Moves a run along its line
+    private func shiftAlongLine(runId: Int, by delta: CGFloat) {
+        if isVertical {
+            context.runs[runId].position.y += delta
+            context.runs[runId].frame = context.runs[runId].frame.shift(dx: 0, dy: delta)
+        }
+        else {
+            context.runs[runId].position.x += delta
+            context.runs[runId].frame = context.runs[runId].frame.shift(dx: delta, dy: 0)
+        }
+    }
+
+    /// How much of its line a run takes, for aligning it.
+    ///
+    /// Down a column, the digits set side by side in it take the room of one
+    /// of them, which is counted once, by the first
+    private func alignedLength(of run: STRun) -> CGFloat {
+        // For lrTb
+        guard isVertical else { return run.frame.width }
+
+        // For tate chu yoko
+        if context.isTateChuYoko(run: run) {
+            return run.tokenRunIndex == 0 ? run.frame.height : 0
+        }
+        return run.frame.height
+    }
+
+    private func alignText(lineBox: STLineBox) {
+        let runIdRange = lineBox.runIdRange
+        guard !runIdRange.isEmpty else { return }
+
+        // Calc total length. A reading is set over the word rather than beside
         // it, so it adds nothing to the length of the line and counts as none
         // of its tokens
         var total: CGFloat = 0
         var tokenCount = 0
         var prevTokeId: Int = .max
+        let hasFloats = !context.floats.isEmpty
         for i in runIdRange {
-            // Check the reading
-            guard !context.runs[i].flags.contains(.rubyText) else { continue }
-            
-            // Add width
-            total += context.runs[i].frame.width
-            
+            // Check the reading, and a figure the text runs around, which is
+            // beside the line rather than in it
+            guard !context.runs[i].flags.contains(.rubyText), !(hasFloats && context.isFloat(runId: i)) else { continue }
+
+            // Add length
+            total += alignedLength(of: context.runs[i])
+
             // Check token ID
             if context.runs[i].tokenId != prevTokeId {
                 tokenCount += 1
                 prevTokeId = context.runs[i].tokenId
             }
         }
-        
+
         // Add what the readings reach past the words they are set over
         total += rubyOverhang(runIdRange: runIdRange)
-        
-        // Calc gap and diff
-        let diff = context.renderSize.width - total
+
+        // A line of nothing but figures has nothing to align
+        guard tokenCount > 0 else { return }
+
+        // Calc gap and diff. The line is aligned in its room, as far as the
+        // area the text is drawn in goes: a single line has no end to its
+        // room, and is aligned in the area
+        let room = lineBox.room
+        let renderLength = isVertical ? context.renderSize.height : context.renderSize.width
+        let diff = min(room.end, renderLength) - room.start - total
         let gap = diff / CGFloat(max(tokenCount - 1, 1))
-        
-        // Switch by text align
-        switch context.textAlign {
+
+        // Switch by text align: the paragraph's, where it was given one
+        let line = context.runs[runIdRange.lowerBound].line
+        let textAlign = line >= 0 && line < lineAligns.count ? lineAligns[line] : context.textAlign
+        switch textAlign {
         case .leading:
             // Do nothing
             break
         case .center:
-            // Align to center
+            // Align to center. Down a column, the middle of the room the line
+            // was broken in
+            let delta = isVertical ? (room.length - total) * 0.5 : diff * 0.5
             for i in runIdRange {
-                context.runs[i].position.x += diff * 0.5
-                context.runs[i].frame = context.runs[i].frame.shift(dx: diff * 0.5, dy: 0)
+                shiftAlongLine(runId: i, by: delta)
             }
         case .trailng:
             // Align to trailing
-            let diff = context.renderSize.width - total
             for i in runIdRange {
-                context.runs[i].position.x += diff
-                context.runs[i].frame = context.runs[i].frame.shift(dx: diff, dy: 0)
+                shiftAlongLine(runId: i, by: diff)
             }
         case .justify:
             // Check last run
             guard runIdRange.upperBound < context.runs.count else { return }
             guard !context.runs[runIdRange.upperBound - 1].isNewline else { break }
-            
+
             // Align to justify. Only the gaps are added, and the runs keep the
             // spacing the layout gave them - which is what `total` above was
             // measured from, so the line comes out exactly the measure wide.
@@ -759,73 +1084,52 @@ public class STLayout {
             // opening bracket twice: stone mode draws such a bracket half an em
             // left of its cell, so that difference is not the cell's width. Two
             // of them on one line pushed it a whole character past the measure.
-            var dx: CGFloat = 0
-            var prevTokeId = context.runs[runIdRange.lowerBound].tokenId
-            for index in 0 ..< runIdRange.count {
+            var delta: CGFloat = 0
+            var firstIndex = 0
+            while hasFloats, firstIndex < runIdRange.count - 1, context.isFloat(runId: runIdRange.lowerBound + firstIndex) {
+                firstIndex += 1
+            }
+            var prevTokeId = context.runs[runIdRange.lowerBound + firstIndex].tokenId
+            for index in firstIndex ..< runIdRange.count {
                 // For first
-                if index == 0 { continue }
-                
+                if index == firstIndex { continue }
+
                 // Get run ID
                 let i = runIdRange.lowerBound + index
-                
+
                 // A reading opens no gap of its own. It goes where the word it
                 // is read from went, which is wherever the gaps before it left
                 // that word
                 if context.runs[i].flags.contains(.rubyText) {
-                    context.runs[i].position.x += dx
-                    context.runs[i].frame = context.runs[i].frame.shift(dx: dx, dy: 0)
+                    shiftAlongLine(runId: i, by: delta)
                     continue
                 }
-                
+
                 // Check token ID
                 if context.runs[i].tokenId != prevTokeId {
-                    // Increase dx
-                    dx += gap
-                    
+                    // Increase delta
+                    delta += gap
+
                     // Set token ID
                     prevTokeId = context.runs[i].tokenId
                 }
-                
-                // Shift x
-                context.runs[i].position.x += dx
-                context.runs[i].frame = context.runs[i].frame.shift(dx: dx, dy: 0)
+
+                // Shift along the line
+                shiftAlongLine(runId: i, by: delta)
             }
         }
     }
-    
-    private func alignTextLrTb() {
+
+    private func alignText() {
         // Check fixed width
         guard !context.isFixedWidth else { return }
-        
-        // Get runs
-        var line = 0
-        var lowerRunId = -1
-        var upperRunId = 0
-        for runId in 0 ..< context.runs.count {
-            // Decide range for line
-            if context.runs[runId].line == line {
-                if lowerRunId == -1 { lowerRunId = runId }
-                upperRunId = runId
-                continue
-            }
-            
-            // Align text
-            if lowerRunId != -1 {
-                alignTextLrTb(runIdRange: lowerRunId ..< upperRunId + 1)
-            }
-            
-            // Set next line
-            line = context.runs[runId].line
-            lowerRunId = runId
-            upperRunId = runId
-        }
-        
-        // Align last
-        if lowerRunId != -1 {
-            alignTextLrTb(runIdRange: lowerRunId ..< upperRunId + 1)
+
+        // Align each line
+        for lineBox in lineBoxes {
+            alignText(lineBox: lineBox)
         }
     }
-    
+
     private func updateRenderedSizeLrTb() {
         // Decide max X and max Y. Lines the text is not allowed are left out
         // of it: they are not drawn, and a size measured with them in would be
@@ -842,10 +1146,17 @@ public class STLayout {
         }
 
         // Set rendered size
-        let height = max(context.lineHeight * CGFloat(shownLineCount), maxY)
+        for box in context.blockBoxes {
+            maxY = max(maxY, box.rect.maxY)
+        }
+        for box in context.tableBoxes {
+            maxX = max(maxX, box.rect.maxX)
+            maxY = max(maxY, box.rect.maxY)
+        }
+        let height = max(context.lineHeight * CGFloat(shownBlockLines), maxY)
         context.renderedSize = .init(width: maxX, height: height)
     }
-    
+
     private func updateVisibility() {
         // Set visibility. Multi-line text grows along the block axis to fit its
         // content, so only the inline axis can ever clip it. Leaving the block
@@ -913,23 +1224,34 @@ public class STLayout {
         // Mark what is left out
         applyEllipsis(lastShownRunId: lastShownRunId)
     }
-    
+
     private func postLayoutLrTb() {
         // Post layout
         shiftPositionLrTb()
-        alignTextLrTb()
+        alignText()
+        makeBlockBoxes()
+        makeTableBoxes()
+        makeFloatFrames()
         updateRenderedSizeLrTb()
         updateVisibility()
     }
-    
+
     private func shiftPositionTbRl() {
         // Hoist everything read from the context
         let lastLine = context.lineCount - 1
+        let pitch = context.adjustLineHeight
+        let pendingBoxes = self.pendingBoxes
+        let pendingFloats = self.pendingFloats
+        let pendingTables = self.pendingTables
+        let trailingSkip = self.trailingSkip
+        let totalBlockLines = self.totalBlockLines
         let renderWidth = context.renderSize.width
         let adjustFontSize = context.adjustFontSize
         let directionAlign = context.directionAlign
 
         // Walk the runs in place
+        var shift: CGFloat = 0
+        defer { blockShift = shift }
         context.runs.withUnsafeMutableBufferPointer { runs in
             // Decide min x and max x
             var minX: CGFloat = .greatestFiniteMagnitude
@@ -942,6 +1264,25 @@ public class STLayout {
                 maxX = max(maxX, runs[i].frame.maxX)
                 guard runs[i].line == 0 else { break }
             }
+
+            // And how far the boxes round the blocks reach, and the lines
+            // left empty after the last
+            for box in pendingBoxes {
+                maxX = max(maxX, -box.blockStart + adjustFontSize)
+                minX = min(minX, -box.blockEnd + adjustFontSize)
+            }
+            for float in pendingFloats {
+                maxX = max(maxX, -float.blockStart + adjustFontSize)
+                minX = min(minX, -(float.blockStart + float.blockLength) + adjustFontSize)
+            }
+            let halfGap = (pitch - adjustFontSize) * 0.5
+            for table in pendingTables {
+                maxX = max(maxX, -(table.rowTops.first ?? 0) + halfGap + adjustFontSize)
+                minX = min(minX, -(table.rowTops.last ?? 0) + halfGap + adjustFontSize)
+            }
+            if trailingSkip > 0 || !pendingTables.isEmpty {
+                minX = min(minX, -CGFloat(totalBlockLines - 1) * pitch)
+            }
             guard minX < .greatestFiniteMagnitude && maxX > .greatestFiniteMagnitude * -1 else { return }
 
             // Decide dx
@@ -951,6 +1292,7 @@ public class STLayout {
             case .middle: dx = renderWidth - adjustFontSize - (renderWidth - (maxX - minX)) * 0.5
             case .end: dx = -minX
             }
+            shift = dx
 
             // Shift x
             for i in 0 ..< runs.count {
@@ -959,19 +1301,19 @@ public class STLayout {
             }
         }
     }
-    
+
     private func applyTateChuYokoTbRl() {
         // For tate chu yoko
         for token in context.tokens {
             // Check tate chu yoko
             guard context.isTateChuYoko(token: token) else { continue }
-            
+
             // Calc total advance
             var total: CGFloat = 0
             for runId in token.runIdRange {
                 total += context.runs[runId].advance.width
             }
-            
+
             // Shift x
             let dx = (context.adjustFontSize - total) * 0.5
             for runId in token.runIdRange {
@@ -980,171 +1322,7 @@ public class STLayout {
             }
         }
     }
-    
-    private func lineMaxHeight() -> CGFloat {
-        var maxHeight: CGFloat = 0
-        
-        // Get runs
-        var line = 0
-        var lowerRunId = -1
-        var upperRunId = 0
-        for runId in 0 ..< context.runs.count {
-            // Decide range for line
-            if context.runs[runId].line == line {
-                if lowerRunId == -1 { lowerRunId = runId }
-                upperRunId = runId
-                continue
-            }
-            
-            // Calc height
-            let height = context.runs[upperRunId].frame.maxY - context.runs[lowerRunId].frame.minY
-            maxHeight = max(maxHeight, height)
-            
-            // Set next line
-            line = context.runs[runId].line
-            lowerRunId = runId
-            upperRunId = runId
-        }
-        
-        // Calc last height
-        if lowerRunId != -1 {
-            let height = context.runs[upperRunId].frame.maxY - context.runs[lowerRunId].frame.minY
-            maxHeight = max(maxHeight, height)
-        }
-        
-        return maxHeight
-    }
-    
-    private func alignTextTbRl(runIdRange: Range<Int>) {
-        // Calc total height. A reading is set beside the word rather than
-        // after it, so it adds nothing to the length of the line and counts
-        // as none of its tokens
-        var total: CGFloat = 0
-        var tokenCount = 0
-        var prevTokeId: Int = .max
-        for i in runIdRange {
-            // Check the reading
-            guard !context.runs[i].flags.contains(.rubyText) else { continue }
-            
-            // For tate chu yoko
-            if context.isTateChuYoko(run: context.runs[i]) {
-                // For first one
-                if context.runs[i].tokenRunIndex == 0 {
-                    // Add height
-                    total += context.runs[i].frame.height
-                }
-            }
-            // For other
-            else {
-                // Add height
-                total += context.runs[i].frame.height
-            }
-            
-            // Check token ID
-            if context.runs[i].tokenId != prevTokeId {
-                tokenCount += 1
-                prevTokeId = context.runs[i].tokenId
-            }
-        }
-        
-        // Add what the readings reach past the words they are set over
-        total += rubyOverhang(runIdRange: runIdRange)
-        
-        // Calc gap and diff
-        let diff = context.renderSize.height - total
-        let gap = diff / CGFloat(max(tokenCount - 1, 1))
-        
-        // Switch by text align
-        switch context.textAlign {
-        case .leading:
-            // Do nothing
-            break
-        case .center:
-            // Shift y
-            let dy = (maxY - minY - total) * 0.5
-            for runId in runIdRange {
-                context.runs[runId].position.y += dy
-                context.runs[runId].frame = context.runs[runId].frame.shift(dx: 0, dy: dy)
-            }
-        case .trailng:
-            // Align to trailing
-            for i in runIdRange {
-                context.runs[i].position.y += diff
-                context.runs[i].frame = context.runs[i].frame.shift(dx: 0, dy: diff)
-            }
-        case .justify:
-            // Check last run
-            guard runIdRange.upperBound < context.runs.count else { return }
-            guard !context.runs[runIdRange.upperBound - 1].isNewline else { break }
-            
-            // Align to justify
-            var dy: CGFloat = 0
-            var prevTokeId = context.runs[runIdRange.lowerBound].tokenId
-            for index in 0 ..< runIdRange.count {
-                // For first
-                if index == 0 { continue }
-                
-                // Get run ID
-                let i = runIdRange.lowerBound + index
-                
-                // A reading opens no gap of its own. It goes where the word it
-                // is read from went, which is wherever the gaps before it left
-                // that word
-                if context.runs[i].flags.contains(.rubyText) {
-                    context.runs[i].position.y += dy
-                    context.runs[i].frame = context.runs[i].frame.shift(dx: 0, dy: dy)
-                    continue
-                }
-                
-                // Check token ID
-                if context.runs[i].tokenId != prevTokeId {
-                    // Increase dy
-                    dy += gap
-                    
-                    // Set token ID
-                    prevTokeId = context.runs[i].tokenId
-                }
-                
-                // Shift y
-                context.runs[i].position.y += dy
-                context.runs[i].frame = context.runs[i].frame.shift(dx: 0, dy: dy)
-            }
-        }
-    }
-    
-    private func alignTextTbRl() {
-        // Check fixed width
-        guard !context.isFixedWidth else { return }
-        
-        // Get runs
-        var line = 0
-        var lowerRunId = -1
-        var upperRunId = 0
-        for runId in 0 ..< context.runs.count {
-            // Decide range for line
-            if context.runs[runId].line == line {
-                if lowerRunId == -1 { lowerRunId = runId }
-                upperRunId = runId
-                continue
-            }
-            
-            // Align text
-            if lowerRunId != -1 {
-                alignTextTbRl(runIdRange: lowerRunId ..< upperRunId + 1)
-            }
-            
-            // Set next line
-            line = context.runs[runId].line
-            lowerRunId = runId
-            upperRunId = runId
-        }
-        
-        // Align last
-        if lowerRunId != -1 {
-            alignTextTbRl(runIdRange: lowerRunId ..< upperRunId + 1)
-        }
-    }
-    
+
     private func updateRenderedSizeTbRl() {
         // Decide min X, max X, min Y and max Y
         var minX: CGFloat = .greatestFiniteMagnitude
@@ -1163,11 +1341,21 @@ public class STLayout {
         }
 
         // Set rendered size
+        for box in context.blockBoxes {
+            minX = min(minX, box.rect.minX)
+            maxX = max(maxX, box.rect.maxX)
+        }
+        for box in context.tableBoxes {
+            minX = min(minX, box.rect.minX)
+            maxX = max(maxX, box.rect.maxX)
+            minY = min(minY, box.rect.minY)
+            maxY = max(maxY, box.rect.maxY)
+        }
         if minX < .greatestFiniteMagnitude && maxX > 0 {
-            context.renderedSize.width = max(context.lineHeight * CGFloat(shownLineCount), maxX - minX)
+            context.renderedSize.width = max(context.lineHeight * CGFloat(shownBlockLines), maxX - minX)
         }
         else {
-            context.renderedSize.width = context.lineHeight * CGFloat(shownLineCount)
+            context.renderedSize.width = context.lineHeight * CGFloat(shownBlockLines)
         }
         if minY < .greatestFiniteMagnitude && maxY > 0 {
             context.renderedSize.height = maxY - minY
@@ -1176,16 +1364,19 @@ public class STLayout {
             context.renderedSize.height = 0
         }
     }
-    
+
     private func postLayoutTbRl() {
         // Post layout
         shiftPositionTbRl()
         applyTateChuYokoTbRl()
-        alignTextTbRl()
+        alignText()
+        makeBlockBoxes()
+        makeTableBoxes()
+        makeFloatFrames()
         updateRenderedSizeTbRl()
         updateVisibility()
     }
-    
+
     private func postLayout() {
         // Switch by direction
         switch context.direction {
@@ -1193,7 +1384,7 @@ public class STLayout {
         case .tbRl: postLayoutTbRl()
         }
     }
-    
+
     //--------------------------------------------------------------//
     // MARK: - Ruby
     //--------------------------------------------------------------//
@@ -1201,10 +1392,8 @@ public class STLayout {
     /// The ruby a run belongs to, whether it is one of the word's own runs or
     /// one of the reading's
     private func ruby(containing runId: Int) -> STRuby? {
-        // Find the ruby this run is part of
-        return context.rubies.first {
-            $0.rbcRunIdRange.contains(runId) || $0.rtcRunIdRange.contains(runId)
-        }
+        guard let id = rubyIndex.id(containing: runId) else { return nil }
+        return context.rubies[id]
     }
 
     /// How far the readings on a line reach past the words they are set over.
@@ -1218,19 +1407,20 @@ public class STLayout {
     /// Counted for the readings that begin on this line. A reading is never
     /// split from its word, so the pair is always on the one line.
     private func rubyOverhang(runIdRange: Range<Int>) -> CGFloat {
+        // Nothing to look for in a text that carries no reading
+        guard !rubyIndex.isEmpty else { return 0 }
+
         // Measure along the way the line runs
         func length(of run: STRun) -> CGFloat {
-            switch context.direction {
-            case .lrTb: return run.frame.width
-            case .tbRl: return run.frame.height
-            }
+            isVertical ? run.frame.height : run.frame.width
         }
 
-        // Add up what each reading reaches past its word
+        // Add up what each reading that begins on this line reaches past its
+        // word
         var overhang: CGFloat = 0
-        for ruby in context.rubies {
-            // Check the line
-            guard runIdRange.contains(ruby.rtcRunIdRange.lowerBound) else { continue }
+        for runId in runIdRange {
+            // Check the reading begins here
+            guard let ruby = ruby(containing: runId), ruby.rtcRunIdRange.lowerBound == runId else { continue }
 
             // Measure the word and the reading
             var baseLength: CGFloat = 0
@@ -1247,226 +1437,6 @@ public class STLayout {
         }
 
         return overhang
-    }
-
-    /// Takes the layout back to the start of a ruby where it is about to begin
-    /// in the middle of one.
-    ///
-    /// A reading and the word it is set over are laid out together, by the
-    /// word: the reading is never laid out on its own. Laying out can begin
-    /// part way through a ruby all the same — a line broken and then laid
-    /// again begins wherever the break left it — and the reading would then
-    /// be set as ordinary text, in the line beside the word instead of over it
-    private func rewindToRuby() {
-        // Check the run
-        guard let ruby = ruby(containing: runId) else { return }
-        guard runId != ruby.rbcRunIdRange.lowerBound else { return }
-
-        // Take it back to the word
-        runId = ruby.rbcRunIdRange.lowerBound
-    }
-
-    /// Moves to the next line because a reading will not fit on this one.
-    ///
-    /// Not `goNextLine()`, which is the end of a line reached by setting text
-    /// into it: that one works the kinsoku over the run it stopped at and
-    /// takes the next line to begin after it. Nothing has been set here. The
-    /// line is left as it stands and the ruby begins the next one
-    private func goNextLineForRuby() {
-        // Switch by direction
-        switch context.direction {
-        case .lrTb:
-            x = minX
-            y += context.adjustLineHeight
-        case .tbRl:
-            x -= context.adjustLineHeight
-            y = minY
-        }
-        tmpX = nil
-
-        // Begin a line at the ruby itself
-        context.lineCount += 1
-        lineStartRunId = runId
-    }
-
-    /// Sets a reading over the word it belongs to, going across the page.
-    ///
-    /// The word and the reading are each set as a run of their own glyphs and
-    /// the wider of the two decides how much room the pair takes; the narrower
-    /// is centred in it. A reading is never broken away from its word, so the
-    /// pair is carried to the next line whole.
-    ///
-    /// - Returns: whether a ruby began here and was laid out
-    @discardableResult
-    private func applyRubyLrTb() -> Bool {
-        // Find a ruby starting at current runId
-        guard let ruby = context.rubies.first(where: { $0.rbcRunIdRange.lowerBound == runId }) else {
-            return false
-        }
-
-        // Calculate rbc width
-        var rbcWidth: CGFloat = 0
-        for i in ruby.rbcRunIdRange {
-            rbcWidth += context.runs[i].advance.width
-        }
-
-        // Calculate rtc width
-        var rtcWidth: CGFloat = 0
-        for i in ruby.rtcRunIdRange {
-            rtcWidth += context.runs[i].advance.width
-        }
-
-        // Ruby width is the larger of the two (don't break inside ruby)
-        let rubyWidth = max(rbcWidth, rtcWidth)
-
-        // Wrap to next line first if ruby would exceed line end
-        if x + rubyWidth > maxX, runId > lineStartRunId {
-            goNextLineForRuby()
-        }
-
-        // Layout rbc runs as normal text, centered within rubyWidth
-        var rbcX = x + (rubyWidth - rbcWidth) * 0.5
-        var rbcTotalHeight: CGFloat = 0
-        for i in ruby.rbcRunIdRange {
-            var run = context.runs[i]
-            run.line = context.lineCount
-            let runFontSize = context.adjustFontSize * run.fontScale
-            let ascent = context.fontManager.ascent(fontId: run.fontId, size: runFontSize)
-            run.position = .init(x: rbcX, y: y)
-            run.frame = .init(
-                x: rbcX,
-                y: y - ascent,
-                width: run.advance.width,
-                height: runFontSize * context.fontManager.fontScale(fontId: run.fontId)
-            )
-            context.runs[i] = run
-            rbcX += run.advance.width
-            rbcTotalHeight += run.frame.height
-        }
-        let rbcHeight = rbcTotalHeight / CGFloat(ruby.rbcRunIdRange.count)
-
-        // Layout rtc runs above rbc, centered within rubyWidth
-        var rtcX = x + (rubyWidth - rtcWidth) * 0.5
-        for i in ruby.rtcRunIdRange {
-            var run = context.runs[i]
-            run.line = context.lineCount
-            let runFontSize = context.adjustFontSize * run.fontScale
-            let ascent = context.fontManager.ascent(fontId: run.fontId, size: runFontSize)
-            let rtcBaselineY = y - rbcHeight + context.fontManager.descent(fontId: run.fontId, size: runFontSize)
-            run.position = .init(x: rtcX, y: rtcBaselineY)
-            run.frame = .init(
-                x: rtcX,
-                y: rtcBaselineY - ascent,
-                width: run.advance.width,
-                height: runFontSize * context.fontManager.fontScale(fontId: run.fontId)
-            )
-            context.runs[i] = run
-            rtcX += run.advance.width
-        }
-
-        // Advance x past ruby
-        x += rubyWidth
-
-        // Move runId
-        runId = ruby.rtcRunIdRange.upperBound
-
-        return true
-    }
-
-    /// Sets a reading beside the word it belongs to, going down the page.
-    ///
-    /// - Returns: whether a ruby began here and was laid out
-    @discardableResult
-    private func applyRubyTbRl() -> Bool {
-        // Find a ruby starting at current runId
-        guard let ruby = context.rubies.first(where: { $0.rbcRunIdRange.lowerBound == runId }) else {
-            return false
-        }
-
-        // Calculate rbc height. Down a column a character is sent on by its em
-        // box rather than by the width of its glyph, and a reading is sent on
-        // by an em box of its own size.
-        var rbcHeight: CGFloat = 0
-        for i in ruby.rbcRunIdRange {
-            rbcHeight += context.adjustFontSize * context.runs[i].fontScale
-        }
-
-        // Calculate rtc height
-        var rtcHeight: CGFloat = 0
-        for i in ruby.rtcRunIdRange {
-            rtcHeight += context.adjustFontSize * context.runs[i].fontScale
-        }
-
-        // Ruby height is the larger of the two (don't break inside ruby)
-        let rubyHeight = max(rbcHeight, rtcHeight)
-
-        // Wrap to next line first if ruby would exceed line end
-        if y + rubyHeight > maxY, runId > lineStartRunId {
-            goNextLineForRuby()
-        }
-
-        // Layout rbc runs as normal text, centered within rubyHeight
-        var rbcY = y + (rubyHeight - rbcHeight) * 0.5
-        var rbcTotalWidth: CGFloat = 0
-        for i in ruby.rbcRunIdRange {
-            var run = context.runs[i]
-            run.line = context.lineCount
-            let runFontSize = context.adjustFontSize * run.fontScale
-            let descent = context.fontManager.descent(fontId: run.fontId, size: runFontSize)
-            run.position = .init(x: x, y: rbcY + runFontSize - descent)
-            run.frame = .init(
-                x: x,
-                y: rbcY,
-                width: run.advance.width,
-                height: runFontSize
-            )
-            context.runs[i] = run
-            rbcY += runFontSize
-            rbcTotalWidth += run.frame.width
-        }
-        let rbcWidth = rbcTotalWidth / CGFloat(ruby.rbcRunIdRange.count)
-
-        // Layout rtc runs to the right of rbc, centered within rubyHeight. A
-        // column is read down the page and the lines run right to left, so the
-        // room beside a column on its right is the gap the line before it left.
-        var rtcY = y + (rubyHeight - rtcHeight) * 0.5
-        for i in ruby.rtcRunIdRange {
-            var run = context.runs[i]
-            run.line = context.lineCount
-            let runFontSize = context.adjustFontSize * run.fontScale
-            let descent = context.fontManager.descent(fontId: run.fontId, size: runFontSize)
-            run.position = .init(x: x + rbcWidth, y: rtcY + runFontSize - descent)
-            run.frame = .init(
-                x: x + rbcWidth,
-                y: rtcY,
-                width: run.advance.width,
-                height: runFontSize
-            )
-            context.runs[i] = run
-            rtcY += runFontSize
-        }
-
-        // Advance y past ruby
-        y += rubyHeight
-
-        // Move runId
-        runId = ruby.rtcRunIdRange.upperBound
-
-        return true
-    }
-
-    /// - Returns: whether a ruby began here and was laid out
-    @discardableResult
-    private func applyRuby() -> Bool {
-        // Nothing to look for in a text that carries no reading, which is most
-        // of them
-        guard !context.rubies.isEmpty else { return false }
-
-        // Switch by direction
-        switch context.direction {
-        case .lrTb: return applyRubyLrTb()
-        case .tbRl: return applyRubyTbRl()
-        }
     }
 
     //--------------------------------------------------------------//
@@ -1657,64 +1627,58 @@ public class STLayout {
     //--------------------------------------------------------------//
     // MARK: - Layout
     //--------------------------------------------------------------//
-    
+
     public func layout() {
         // Notify it
         NotificationCenter.default.post(name: Self.willLayout, object: self)
-        
+
         // Update layout version
         context.layoutVersion += 1
-        
+
         // Initialize
         emAscent = context.fontManager.primaryAscent(size: context.adjustFontSize)
         context.lineCount = 0
-        x = minX
-        y = minY
-        tmpX = nil
-        runId = 0
-        lineStartRunId = 0
         hangingOverhang = 0
-        
-        // Layout
-        while runId < context.runs.count {
-            // Begin at the word a reading belongs to, never inside the pair
-            rewindToRuby()
+        rubyIndex = context.rubies.isEmpty
+            ? .empty
+            : STRunRangeIndex(rubies: context.rubies, runCount: context.runs.count)
 
-            // Set the reading over its word.
-            //
-            // One reading may be followed straight away by another, in a word
-            // where every character carries its own, so where the last one
-            // left off is offered to the next rather than being laid out as
-            // ordinary text
-            if applyRuby() {
-                continue
+        // Set the paragraphs into lines, one after another
+        let room = lineRoom()
+        let paragraphLayouter = STParagraphLayouter(
+            context: context,
+            rubyIndex: rubyIndex,
+            emAscent: emAscent,
+            lineRoom: { _, _, _ in room }
+        )
+        pendingBoxes = []
+        pendingFloats = []
+        pendingTables = []
+        trailingSkip = 0
+        if context.blocks.isEmpty {
+            for runIdRange in paragraphRanges() {
+                paragraphLayouter.layout(runIdRange: runIdRange)
             }
-            guard runId < context.runs.count else { break }
-
-            // Layout run
-            layoutRun()
-            
-            // For new line
-            if context.runs[runId].isNewline {
-                // Get next line
-                goNextLine()
-            }
-            // For other
-            else {
-                // Go next char
-                goNextChar()
-            }
-            
-            // Increment run ID
-            runId += 1
         }
-        
+        else {
+            layoutBlocks(with: paragraphLayouter, room: room)
+        }
+        hangingOverhang = paragraphLayouter.hangingOverhang
+        lineSkips = paragraphLayouter.lineSkips
+        lineAligns = paragraphLayouter.lineAligns
+
         // Increment line count
         context.lineCount += 1
-        
+
+        // Gather the lines
+        collectLineBoxes(rooms: paragraphLayouter.rooms)
+
         // Post layout
         postLayout()
-        
+
+        // Keep the lines
+        context.lineBoxes = lineBoxes
+
         // Notify it
         NotificationCenter.default.post(name: Self.didLayout, object: self)
     }

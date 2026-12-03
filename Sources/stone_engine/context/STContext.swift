@@ -33,7 +33,76 @@ open class STContext {
     /// empty for every text that carries none, which is most of them
     public var rubies = [STRuby]()
 
+    /// The styles the runs are set in, by `STRun.styleId`.
+    ///
+    /// The plain style first, and nothing after it for a text that was given
+    /// no style, which is every plain string
+    public internal(set) var styles: [STStyle] = [.plain]
+
+    /// The links in the text, in order. Empty for a text with none
+    public internal(set) var links = [STLinkRange]()
+
+    /// The blocks of the text, where any is set otherwise than a plain
+    /// paragraph is. Empty for a text with none
+    var blocks = [STLayoutBlock]()
+
+    /// The boxes blocks stand in
+    var containers = [STBoxStyle]()
+
+    /// The boxes drawn round blocks, as they were laid out. Only those that
+    /// draw anything, outermost first
+    public internal(set) var blockBoxes = [STBlockBox]()
+
+    /// The figures the text runs around, in order. Empty for a text with none
+    var floats = [STLayoutFloat]() {
+        didSet { floatRunIds = Set(floats.map(\.charIndex)) }
+    }
+
+    /// The runs that are figures the text runs around
+    private(set) var floatRunIds = Set<Int>()
+
+    /// The tables of the text, by `STLayoutBlock.tableId`. Empty for a text
+    /// with none
+    var tables = [STLayoutTable]()
+
+    /// The tables, as they were laid out. Only those whose first line is
+    /// shown
+    public internal(set) var tableBoxes = [STTableBox]()
+
+    /// Whether the runs may be drawn out of the order the lines follow one
+    /// another in: a figure beside the lines is drawn where it was put, and
+    /// the lines of the cells of a row of a table go back to the top of the
+    /// row. Whatever looks for the runs in a place then cannot take them to
+    /// go on across the page in order
+    var hasRunsOutOfLineOrder: Bool {
+        !floats.isEmpty || !tables.isEmpty
+    }
+
+    /// Whether a run is a figure the text runs around, rather than set in a
+    /// line. Such a run is put beside the lines, and its frame is where it is
+    /// drawn
+    func isFloat(runId: Int) -> Bool {
+        !floatRunIds.isEmpty && floatRunIds.contains(runId)
+    }
+
+    /// The images and views set among the characters, in order. Empty for a
+    /// text with none
+    public internal(set) var attachments = [STAttachmentRun]()
+
+    /// The style a link is set in.
+    ///
+    /// Laid over the style of the text the link stands in, and under the
+    /// styles written inside the link: a link in a red sentence is the link's
+    /// colour, and a word in bold inside the link is bold as well. Read when
+    /// the text is parsed
+    public var linkStyle = STStyle.defaultLink
+
     public var lineCount = 0
+
+    /// The lines, as the layout set them — see `STLineBox`.
+    ///
+    /// Empty until the text is laid out, and emptied when it is parsed again
+    public internal(set) var lineBoxes = [STLineBox]()
 
     // Font
     public let fontManager = STFontManager()
@@ -193,7 +262,15 @@ open class STContext {
     
     public func advance(token: STToken) -> CGFloat {
         // Calc with runs
-        return token.runIdRange.map({ runs[$0] }).reduce(0) { $0 + $1.advance.width }
+        // Calc with runs. An attachment going down is as long along the line
+        // as it is high
+        let isVertical = direction == .tbRl
+        var advance: CGFloat = 0
+        for runId in token.runIdRange {
+            let run = runs[runId]
+            advance += isVertical && run.flags.contains(.attachment) ? run.advance.height : run.advance.width
+        }
+        return advance
     }
     
     //--------------------------------------------------------------//
@@ -206,6 +283,13 @@ open class STContext {
     }
     
     public func runIndexes(line: Int) -> Range<Int>? {
+        // Take them from the line, once the text is laid out. A line with
+        // nothing on it is said to begin and end past the last run
+        if !lineBoxes.isEmpty {
+            let runIdRange = lineBox(line: line).runIdRange
+            return runIdRange.isEmpty ? runs.count ..< runs.count : runIdRange
+        }
+
         // Find runs at line
         var lower: Int = -1
         var upper: Int = -1
@@ -261,22 +345,60 @@ open class STContext {
     // MARK: - Geometry
     //--------------------------------------------------------------//
     
+    /// A line, by its number.
+    ///
+    /// A line past those the layout set — the one a caret goes to after a
+    /// newline that ends the text, before the text is laid out again — is
+    /// taken to stand a line pitch on from the last of them. Before anything
+    /// has been laid out, every line is
+    public func lineBox(line: Int) -> STLineBox {
+        // For a line the layout set
+        if line >= 0, line < lineBoxes.count {
+            return lineBoxes[line]
+        }
+
+        // For a line past them, on from the nearest of them
+        let emptyRange = runs.count ..< runs.count
+        if let anchorLine = line < 0 ? 0 : lineBoxes.indices.last {
+            let anchor = lineBoxes[anchorLine]
+            return STLineBox(
+                runIdRange: emptyRange,
+                blockStart: anchor.blockStart + CGFloat(line - anchorLine) * adjustLineHeight,
+                blockSize: anchor.blockSize,
+                room: anchor.room
+            )
+        }
+
+        // For nothing laid out
+        let length = direction == .lrTb ? renderSize.width : renderSize.height
+        return STLineBox(
+            runIdRange: emptyRange,
+            blockStart: CGFloat(line) * lineHeight,
+            blockSize: fontSize,
+            room: STLineRoom(start: 0, end: length)
+        )
+    }
+
+    /// The em box at the start of a line, with no length along it
     public func firstRunFrame(line: Int) -> CGRect {
+        // Get the line
+        let lineBox = lineBox(line: line)
+
         // Decide run rect
         var rect: CGRect = .zero
         switch direction {
         case .lrTb:
             rect.size.width = 0
-            rect.size.height = fontSize
-            rect.origin.x = 0
-            rect.origin.y = CGFloat(line) * lineHeight
+            rect.size.height = lineBox.blockSize
+            rect.origin.x = lineBox.room.start
+            rect.origin.y = lineBox.blockStart
         case .tbRl:
-            rect.size.width = fontSize
+            rect.size.width = lineBox.blockSize
             rect.size.height = 0
-            rect.origin.x = renderedSize.width - (CGFloat(line) * lineHeight) - rect.width
-            rect.origin.y = 0
+            rect.origin.x = renderedSize.width - lineBox.blockStart - rect.width
+            rect.origin.y = lineBox.room.start
         }
-        
+
         return rect
     }
     
@@ -307,7 +429,7 @@ open class STContext {
         var cursorFrame: CGRect = .zero
         switch direction {
         case .lrTb:
-            // Cursor y and height are derived from lineHeight (per-line box), not from the
+            // Cursor y is taken from the line box, not from the
             // run's own font metrics. Otherwise the caret inherits the run font's ascent /
             // scale and, e.g., emoji runs (AppleColorEmoji has a larger ascent) would shift
             // the caret up relative to surrounding text. The run frame is only read for x.
@@ -324,7 +446,7 @@ open class STContext {
                 cursorFrame.size.width = Self.cursorWide
                 cursorFrame.size.height = fontSize
                 cursorFrame.origin.x = runFrame.minX - cursorFrame.width * 0.5
-                cursorFrame.origin.y = CGFloat(line) * lineHeight
+                cursorFrame.origin.y = lineBox(line: line).blockStart
             }
             else {
                 // For new line
@@ -334,7 +456,7 @@ open class STContext {
                     cursorFrame.size.width = Self.cursorWide
                     cursorFrame.size.height = fontSize
                     cursorFrame.origin.x = runFrame.maxX - cursorFrame.width * 0.5
-                    cursorFrame.origin.y = CGFloat(line) * lineHeight
+                    cursorFrame.origin.y = lineBox(line: line).blockStart
                 }
                 // For other
                 else {
@@ -343,7 +465,7 @@ open class STContext {
                     cursorFrame.size.width = Self.cursorWide
                     cursorFrame.size.height = fontSize
                     cursorFrame.origin.x = runFrame.maxX - cursorFrame.width * 0.5
-                    cursorFrame.origin.y = CGFloat(line) * lineHeight
+                    cursorFrame.origin.y = lineBox(line: line).blockStart
                 }
             }
         case .tbRl:
@@ -650,8 +772,9 @@ open class STContext {
     }
     
     public func isTateChuYoko(run: STRun) -> Bool {
-        // Check flag
+        // Check flag. An attachment is set upright as it is
         guard isAllowedTateChuYoko && !isFixedWidth else { return false }
+        guard !run.flags.contains(.attachment) else { return false }
         
         // Check script
         guard !fontManager.script(fontId: run.fontId).notNeedsToClockwiseInTbRl else { return false }
@@ -673,8 +796,9 @@ open class STContext {
     //--------------------------------------------------------------//
     
     public func isClockwise(run: STRun) -> Bool {
-        // Check direction
+        // Check direction. An attachment is set upright as it is
         guard direction == .tbRl else { return false }
+        guard !run.flags.contains(.attachment) else { return false }
 
         // The General Punctuation is set in the Japanese font, and on its side
         // (see STFontManager.isPunctuationSetInJapaneseFont)

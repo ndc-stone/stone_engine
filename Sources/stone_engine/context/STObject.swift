@@ -559,6 +559,14 @@ public struct STRunFlags: OptionSet {
     /// over, or the line is taken for longer than it is drawn and the text
     /// comes out off centre.
     public static let rubyText = STRunFlags(rawValue: 1 << 5)
+
+    /// The run is an image or a view set among the characters — see
+    /// `STAttachment`. It has no glyph, and is as long as the attachment is
+    public static let attachment = STRunFlags(rawValue: 1 << 6)
+
+    /// The attachment is a block of its own, set between paragraphs across
+    /// the whole room
+    public static let blockAttachment = STRunFlags(rawValue: 1 << 7)
 }
 
 // Deliberately holds no Character. Keeping every field trivial lets the runs
@@ -611,6 +619,10 @@ public struct STRun {
     /// that size for them to mean anything
     public var fontScale: CGFloat
 
+    /// Which of the context's `styles` the run is set in. The plain style,
+    /// which is the first, unless the text said otherwise
+    public var styleId: Int
+
     public var scalar: UInt32
     public var flags: STRunFlags
     public var punctuation: STPunctuation
@@ -630,6 +642,23 @@ public struct STRun {
         visibility == .invisible
     }
 
+}
+
+/// A link, and the runs it covers.
+///
+/// The ranges of the links of a text do not overlap: where one link was
+/// written inside another, the runs of the inner one are its own
+public struct STLinkRange: Hashable {
+    /// The runs the link covers
+    public var runIdRange: Range<Int>
+
+    /// Where it leads
+    public var link: STLink
+
+    public init(runIdRange: Range<Int>, link: STLink) {
+        self.runIdRange = runIdRange
+        self.link = link
+    }
 }
 
 public struct STToken {

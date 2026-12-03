@@ -11,6 +11,14 @@ import stone_engine
 /// A SwiftUI view that displays read-only text with `STLabel`.
 public struct STLabelView {
     public var text: String
+
+    /// What is set in place of the text, where one is given — see
+    /// `STLabel.document`
+    public var document: STDocument?
+
+    /// What the text is read with, where it is written in a markup — see
+    /// `STTextParser`, and `STMarkdownParser` for Markdown
+    public var textParser: STTextParser?
     public var direction: STDirection
     public var fontSize: CGFloat
     public var lineHeightScale: CGFloat
@@ -60,8 +68,21 @@ public struct STLabelView {
     /// see `STRevealAnimation.flyIn`, which is the only one that asks
     public var revealOrigin: STRevealOrigin
 
+    /// The style links are set in — see `linkStyle(_:)`
+    public var linkStyle: STStyle = .defaultLink
+
+    /// What is done with a link that is tapped or clicked — see
+    /// `onOpenLink(_:)`. Where nothing is given, a link to a URL is opened as
+    /// the environment's `openURL` opens it, and any other link does nothing
+    public var openLinkAction: ((STLink) -> Void)?
+
+    /// The SwiftUI view an attachment of a view is shown with — see
+    /// `attachmentView(_:)`
+    public var attachmentContent: ((STAttachment) -> AnyView)?
+
     public init(
         _ text: String,
+        textParser: STTextParser? = nil,
         direction: STDirection = .lrTb,
         fontSize: CGFloat = 17,
         lineHeightScale: CGFloat = 1.5,
@@ -75,6 +96,8 @@ public struct STLabelView {
         revealOrigin: STRevealOrigin = .bottom
     ) {
         self.text = text
+        self.document = nil
+        self.textParser = textParser
         self.direction = direction
         self.fontSize = fontSize
         self.lineHeightScale = lineHeightScale
@@ -88,6 +111,36 @@ public struct STLabelView {
         self.revealOrigin = revealOrigin
     }
 
+    /// A label that sets a document. Everything else is as for a text
+    public init(
+        _ document: STDocument,
+        direction: STDirection = .lrTb,
+        fontSize: CGFloat = 17,
+        lineHeightScale: CGFloat = 1.5,
+        rubyFontScale: CGFloat = 0.5,
+        maxLineCount: Int = 0,
+        isShownEllipsis: Bool = false,
+        revealAnimation: STRevealAnimation = .none,
+        revealedCharacterCount: Int = .max,
+        revealDuration: TimeInterval = 0.2,
+        revealOrigin: STRevealOrigin = .bottom
+    ) {
+        self.init(
+            document.plainText,
+            direction: direction,
+            fontSize: fontSize,
+            lineHeightScale: lineHeightScale,
+            rubyFontScale: rubyFontScale,
+            maxLineCount: maxLineCount,
+            isShownEllipsis: isShownEllipsis,
+            revealAnimation: revealAnimation,
+            revealedCharacterCount: revealedCharacterCount,
+            revealDuration: revealDuration,
+            revealOrigin: revealOrigin
+        )
+        self.document = document
+    }
+
     @MainActor
     private func makeLabel() -> STLabel {
         // Create label
@@ -99,6 +152,87 @@ public struct STLabelView {
         #endif
 
         return label
+    }
+
+    /// The view with its links set in a style of their own
+    public func linkStyle(_ style: STStyle) -> STLabelView {
+        var view = self
+        view.linkStyle = style
+        return view
+    }
+
+    /// The view with what is done with a link that is tapped or clicked
+    public func onOpenLink(_ action: @escaping (STLink) -> Void) -> STLabelView {
+        var view = self
+        view.openLinkAction = action
+        return view
+    }
+
+    /// The view with the SwiftUI views its attachments are shown with.
+    ///
+    /// Asked for each attachment of a view, by the value it was given, and
+    /// asked again whenever the view is updated
+    public func attachmentView<Content: View>(
+        @ViewBuilder _ content: @escaping (STAttachment) -> Content
+    ) -> STLabelView {
+        var view = self
+        view.attachmentContent = { AnyView(content($0)) }
+        return view
+    }
+
+    /// What the label does with a link: what it was told to do, or else open
+    /// a link to a URL
+    @MainActor
+    private func linkAction(openURL: OpenURLAction) -> (STLink) -> Void {
+        if let openLinkAction = openLinkAction {
+            return openLinkAction
+        }
+        return { link in
+            if let url = link.url {
+                openURL(url)
+            }
+        }
+    }
+
+    @MainActor
+    private func update(_ label: STLabel, openURL: OpenURLAction, coordinator: Coordinator) {
+        label.linkAction = linkAction(openURL: openURL)
+        coordinator.update(content: attachmentContent)
+        if label.attachmentViewProvider == nil {
+            label.attachmentViewProvider = { [weak coordinator] in coordinator?.view(for: $0) }
+        }
+        update(label)
+    }
+
+    /// Keeps the views attachments are shown with, so that an update of the
+    /// SwiftUI view gives them their new content rather than new views
+    @MainActor
+    public final class Coordinator {
+        private var content: ((STAttachment) -> AnyView)?
+        private var hosts = [AnyHashable: (attachment: STAttachment, host: STAttachmentHost)]()
+
+        func update(content: ((STAttachment) -> AnyView)?) {
+            self.content = content
+            for (id, entry) in hosts {
+                // One the label has taken away, the text no longer having it
+                if entry.host.view.superview == nil {
+                    hosts[id] = nil
+                }
+                else if let content = content {
+                    entry.host.rootView = content(entry.attachment)
+                }
+                else {
+                    hosts[id] = nil
+                }
+            }
+        }
+
+        func view(for attachment: STAttachment) -> STAttachmentHost.PlatformView? {
+            guard let content = content, case .view(let id) = attachment.content else { return nil }
+            let host = STAttachmentHost(rootView: content(attachment))
+            hosts[id] = (attachment, host)
+            return host.view
+        }
     }
 
     @MainActor
@@ -116,6 +250,9 @@ public struct STLabelView {
         label.revealDuration = revealDuration
         label.revealOrigin = revealOrigin
         label.revealedCharacterCount = revealedCharacterCount
+        label.linkStyle = linkStyle
+        label.textParser = textParser
+        label.document = document
         label.text = text
     }
 
@@ -140,12 +277,16 @@ enum STLayoutLimit {
 
 #if os(iOS)
 extension STLabelView: UIViewRepresentable {
+    public func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
     public func makeUIView(context: Context) -> STLabel {
         return makeLabel()
     }
 
     public func updateUIView(_ label: STLabel, context: Context) {
-        update(label)
+        update(label, openURL: context.environment.openURL, coordinator: context.coordinator)
     }
 
     public func sizeThatFits(_ proposal: ProposedViewSize, uiView label: STLabel, context: Context) -> CGSize? {
@@ -155,12 +296,16 @@ extension STLabelView: UIViewRepresentable {
 }
 #elseif os(macOS)
 extension STLabelView: NSViewRepresentable {
+    public func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
     public func makeNSView(context: Context) -> STLabel {
         return makeLabel()
     }
 
     public func updateNSView(_ label: STLabel, context: Context) {
-        update(label)
+        update(label, openURL: context.environment.openURL, coordinator: context.coordinator)
     }
 
     public func sizeThatFits(_ proposal: ProposedViewSize, nsView label: STLabel, context: Context) -> CGSize? {
@@ -169,3 +314,38 @@ extension STLabelView: NSViewRepresentable {
     }
 }
 #endif
+
+/// A SwiftUI view, hosted in a view of the platform's to be set in a line
+@MainActor
+public final class STAttachmentHost {
+    #if os(iOS)
+    public typealias PlatformView = UIView
+    private let controller: UIHostingController<AnyView>
+
+    init(rootView: AnyView) {
+        controller = UIHostingController(rootView: rootView)
+        controller.view.backgroundColor = .clear
+    }
+
+    var rootView: AnyView {
+        get { controller.rootView }
+        set { controller.rootView = newValue }
+    }
+
+    var view: UIView { controller.view }
+    #elseif os(macOS)
+    public typealias PlatformView = NSView
+    private let hostingView: NSHostingView<AnyView>
+
+    init(rootView: AnyView) {
+        hostingView = NSHostingView(rootView: rootView)
+    }
+
+    var rootView: AnyView {
+        get { hostingView.rootView }
+        set { hostingView.rootView = newValue }
+    }
+
+    var view: NSView { hostingView }
+    #endif
+}
