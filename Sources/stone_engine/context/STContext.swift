@@ -7,10 +7,10 @@ Copyright 2024 Nihon Design Center.
 This software is licensed under the MIT License. See LICENSE for details.
 */
 
-#if os(iOS)
-import UIKit
-#elseif os(macOS)
-import Cocoa
+#if canImport(Darwin)
+import Foundation
+#else
+import FoundationEssentials
 #endif
 
 open class STContext {
@@ -170,25 +170,14 @@ open class STContext {
     public var adjustLineHeight: CGFloat { adjustFontSize * lineHeightScale }
 
     // Color
-    #if os(iOS)
-    public var textColor: UIColor = .label
-    public var selectedTextColor: UIColor = .label
-    public var selectedAreaColor: UIColor = .link
-    public var markedTextColor: UIColor = .label
-    #elseif os(macOS)
-    public var textColor: NSColor = .black // .label
-    public var selectedTextColor: NSColor = .black // .label
-    public var selectedAreaColor: NSColor = .blue // .link
-    public var markedTextColor: NSColor = .black // .label
-    #endif
+    public var textColor: STColor = .defaultTextColor
+    public var selectedTextColor: STColor = .defaultTextColor
+    public var selectedAreaColor: STColor = .defaultSelectedAreaColor
+    public var markedTextColor: STColor = .defaultTextColor
 
     // Border. Stroked around the glyphs, outside the shape they already have,
     // so the text keeps its own weight and the border widens it from there.
-    #if os(iOS)
-    public var borderColor: UIColor = .clear
-    #elseif os(macOS)
-    public var borderColor: NSColor = .clear
-    #endif
+    public var borderColor: STColor = .transparentColor
     public var borderWidth: CGFloat = 0
 
     // Features
@@ -520,20 +509,20 @@ open class STContext {
     private func dx(from rect: CGRect, to point: CGPoint) -> CGFloat {
         // Calc distance X
         let dx = point.x - rect.midX
-        return sqrt(dx * dx)
+        return (dx * dx).squareRoot()
     }
     
     private func dy(from rect: CGRect, to point: CGPoint) -> CGFloat {
         // Calc distance Y
         let dy = point.y - rect.midY
-        return sqrt(dy * dy)
+        return (dy * dy).squareRoot()
     }
     
     private func distance(from rect: CGRect, to point: CGPoint) -> CGFloat {
         // Calc distance
         let dx = point.x - rect.midX
         let dy = point.y - rect.midY
-        return sqrt(dx * dx + dy * dy)
+        return (dx * dx + dy * dy).squareRoot()
     }
     
     private func closestRunIndexH(to point: CGPoint, range: Range<Int>?) -> Int {
@@ -799,6 +788,11 @@ open class STContext {
         // Check direction. An attachment is set upright as it is
         guard direction == .tbRl else { return false }
         guard !run.flags.contains(.attachment) else { return false }
+
+        // A line break is not drawn, whichever face it fell to: one without
+        // a glyph for a carriage return sends it to a Latin face, as Noto
+        // Sans CJK does on Android
+        guard !run.isNewline else { return false }
 
         // The General Punctuation is set in the Japanese font, and on its side
         // (see STFontManager.isPunctuationSetInJapaneseFont)

@@ -7,6 +7,8 @@
 取り違えても気づけない。
 */
 
+// The fonts are found by CoreText
+#if canImport(CoreText)
 import XCTest
 import CoreText
 @testable import stone_engine
@@ -65,3 +67,5 @@ final class STVerticalSubstitutionTests: XCTestCase {
         )
     }
 }
+
+#endif // canImport(CoreText)

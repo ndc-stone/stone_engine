@@ -7,10 +7,10 @@ Copyright 2024 Nihon Design Center.
 This software is licensed under the MIT License. See LICENSE for details.
 */
 
-#if os(iOS)
-import UIKit
-#elseif os(macOS)
-import Cocoa
+#if canImport(Darwin)
+import Foundation
+#else
+import FoundationEssentials
 #endif
 
 /// How a paragraph is set in the room it is given.
@@ -162,12 +162,7 @@ public struct STBoxStyle: Hashable {
 
     /// A quotation: set in by an em, with a line down its start side
     public static var quotation: STBoxStyle {
-        #if os(iOS)
-        let color = UIColor.separator
-        #elseif os(macOS)
-        let color = NSColor.separatorColor
-        #endif
-        return STBoxStyle(startMargin: 0.5, startPadding: 1, borderColor: color, borderWidth: 2, borderEdges: .start)
+        STBoxStyle(startMargin: 0.5, startPadding: 1, borderColor: .defaultSeparatorColor, borderWidth: 2, borderEdges: .start)
     }
 }
 

@@ -7,7 +7,11 @@ Copyright 2024 Nihon Design Center.
 This software is licensed under the MIT License. See LICENSE for details.
 */
 
-import CoreGraphics
+#if canImport(Darwin)
+import Foundation
+#else
+import FoundationEssentials
+#endif
 
 /// A block of the text as the layout reads it: where it begins, how it is
 /// set, and the boxes it stands in, outermost first.

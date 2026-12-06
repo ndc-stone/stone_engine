@@ -7,10 +7,10 @@ Copyright 2024 Nihon Design Center.
 This software is licensed under the MIT License. See LICENSE for details.
 */
 
-#if os(iOS)
-import UIKit
-#elseif os(macOS)
-import Cocoa
+#if canImport(Darwin)
+import Foundation
+#else
+import FoundationEssentials
 #endif
 
 extension Unicode.Scalar {
@@ -503,9 +503,16 @@ public enum STPunctuation: Int, CaseIterable {
     case secondHalf
     case quarter
     
+    // CharacterSet is Foundation's, which the core does without elsewhere
+    #if canImport(Darwin)
     public static let firstHalfPunctuationCharSet = CharacterSet(charactersIn: "、。）］｝〕〉》」』】〙〗〟｠")
     public static let secondHalfPunctuationCharSet = CharacterSet(charactersIn: "（［｛〔〈《「『【〘〖〝｟")
     public static let quarterPunctuationCharSet = CharacterSet(charactersIn: "・：；")
+    #else
+    public static let firstHalfPunctuationCharSet = Set("、。）］｝〕〉》」』】〙〗〟｠".unicodeScalars)
+    public static let secondHalfPunctuationCharSet = Set("（［｛〔〈《「『【〘〖〝｟".unicodeScalars)
+    public static let quarterPunctuationCharSet = Set("・：；".unicodeScalars)
+    #endif
 
     public static func valueOf(charatcter: Character) -> STPunctuation {
         // Decide punctuation
@@ -626,7 +633,7 @@ public struct STRun {
     public var scalar: UInt32
     public var flags: STRunFlags
     public var punctuation: STPunctuation
-    public var glyph: CGGlyph
+    public var glyph: STGlyph
     public var advance: CGSize
     public var boundingRect: CGRect
     public var position: CGPoint

@@ -7,7 +7,11 @@ Copyright 2024 Nihon Design Center.
 This software is licensed under the MIT License. See LICENSE for details.
 */
 
-import CoreGraphics
+#if canImport(Darwin)
+import Foundation
+#else
+import FoundationEssentials
+#endif
 
 extension STContext {
     /// Where a link is drawn: a rectangle for each line it is set on, round

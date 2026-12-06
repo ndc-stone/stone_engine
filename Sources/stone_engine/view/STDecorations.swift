@@ -7,10 +7,10 @@ Copyright 2024 Nihon Design Center.
 This software is licensed under the MIT License. See LICENSE for details.
 */
 
-#if os(iOS)
-import UIKit
-#elseif os(macOS)
-import Cocoa
+#if canImport(Darwin)
+import Foundation
+#else
+import FoundationEssentials
 #endif
 
 /// What is drawn beside and under the glyphs of a styled text: the colour
@@ -44,7 +44,7 @@ struct STDecorations {
         /// What it covers. For a mark, the box the mark is drawn in
         var rect: CGRect
 
-        var color: CGColor
+        var color: STColor
 
         /// The run it was drawn for, and the line that run is on
         var runId: Int
@@ -91,7 +91,7 @@ struct STDecorations {
         let fontSize = context.adjustFontSize
         let thickness = max(fontSize * Self.lineThickness, 1)
         let markSize = fontSize * Self.markSize
-        let textColor = context.textColor.cgColor
+        let textColor = context.textColor
         let rubyIndex = STRunRangeIndex(rubies: context.rubies, runCount: context.runs.count)
 
         // How far across each line its em box goes. Read from the runs of
@@ -130,7 +130,7 @@ struct STDecorations {
             let extent = blockExtent(line: run.line, around: runId)
             let frame = run.frame
             let characterIndex = runId < context.revealIndexes.count ? context.revealIndexes[runId] : 0
-            func item(_ kind: Item.Kind, _ rect: CGRect, _ color: CGColor) -> Item {
+            func item(_ kind: Item.Kind, _ rect: CGRect, _ color: STColor) -> Item {
                 Item(kind: kind, rect: rect, color: color, runId: runId, line: run.line, characterIndex: characterIndex)
             }
 
@@ -143,11 +143,11 @@ struct STDecorations {
 
             // The colour under it
             if let backgroundColor = style.backgroundColor {
-                backgrounds.append(item(.background, band(from: extent.min, to: extent.max), backgroundColor.cgColor))
+                backgrounds.append(item(.background, band(from: extent.min, to: extent.max), backgroundColor))
             }
 
             // A line along it
-            let color = style.color?.cgColor ?? textColor
+            let color = style.color ?? textColor
             switch style.lineDecoration {
             case .underline:
                 lines.append(item(.line, band(from: extent.max - thickness, to: extent.max), color))
@@ -187,37 +187,49 @@ struct STDecorations {
     }
 
     //--------------------------------------------------------------//
-    // MARK: - Draw
+    // MARK: - Fills
     //--------------------------------------------------------------//
 
-    /// Draws what goes under the glyphs
-    func drawBackgrounds(in cgContext: CGContext, dirtyRect: CGRect, isShown: (Int) -> Bool) {
-        fill(backgrounds, in: cgContext, dirtyRect: dirtyRect, isShown: isShown)
+    // What is to be drawn, as rectangles filled with a colour, a mark aside.
+    // Worked out here rather than where it is drawn, so that every platform
+    // draws the same rectangles: each only fills them (see
+    // STDecorations+CoreGraphics.swift)
+
+    /// The rectangles under the glyphs that have come out, those of one line
+    /// that meet given as one
+    func forEachBackgroundFill(dirtyRect: CGRect, isShown: (Int) -> Bool, _ fill: (CGRect, STColor) -> Void) {
+        Self.forEachMergedFill(backgrounds, dirtyRect: dirtyRect, isShown: isShown, fill)
     }
 
-    /// Draws what goes over the glyphs
-    func drawForegrounds(in cgContext: CGContext, dirtyRect: CGRect, isShown: (Int) -> Bool) {
-        fill(lines, in: cgContext, dirtyRect: dirtyRect, isShown: isShown)
+    /// The lines over the glyphs that have come out, those of one line that
+    /// meet given as one
+    func forEachLineFill(dirtyRect: CGRect, isShown: (Int) -> Bool, _ fill: (CGRect, STColor) -> Void) {
+        Self.forEachMergedFill(lines, dirtyRect: dirtyRect, isShown: isShown, fill)
+    }
 
-        for item in marks where item.rect.intersects(dirtyRect) && isShown(item.characterIndex) {
+    /// The emphasis marks of the characters that have come out, each with the
+    /// box it is drawn in
+    func forEachMark(dirtyRect: CGRect, isShown: (Int) -> Bool, _ draw: (STEmphasisMark, CGRect, STColor) -> Void) {
+        for item in marks where item.rect.overlaps(dirtyRect) && isShown(item.characterIndex) {
             guard case .mark(let mark) = item.kind else { continue }
-            Self.draw(mark, in: item.rect, color: item.color, cgContext: cgContext)
+            draw(mark, item.rect, item.color)
         }
     }
 
-    /// Fills the items that have come out, those of one line that meet
-    /// filled as one, so that no seam shows between two characters
-    private func fill(_ items: [Item], in cgContext: CGContext, dirtyRect: CGRect, isShown: (Int) -> Bool) {
+    /// The items that have come out, those of one line that meet given as
+    /// one, so that no seam shows between two characters
+    private static func forEachMergedFill(
+        _ items: [Item], dirtyRect: CGRect, isShown: (Int) -> Bool, _ fill: (CGRect, STColor) -> Void
+    ) {
         var pending: Item?
         func flush() {
             guard let item = pending else { return }
-            cgContext.setFillColor(item.color)
-            cgContext.fill(item.rect)
+            fill(item.rect, item.color)
             pending = nil
         }
 
         for item in items {
-            guard item.rect.intersects(dirtyRect), isShown(item.characterIndex) else { continue }
+            guard item.rect.overlaps(dirtyRect), isShown(item.characterIndex) else { continue }
 
             // Joined to the one before, where it goes on from it
             if var last = pending,
@@ -238,25 +250,23 @@ struct STDecorations {
     }
 
     private static func meets(_ a: CGRect, _ b: CGRect) -> Bool {
-        a.insetBy(dx: -1, dy: -1).intersects(b)
+        a.insetBy(dx: -1, dy: -1).overlaps(b)
     }
 
-    /// Draws the boxes round the blocks: each one's colour, then its border
-    /// inside its edges, the outer boxes before those inside them
-    static func drawBlockBoxes(_ boxes: [STBlockBox], direction: STDirection, in cgContext: CGContext, dirtyRect: CGRect) {
-        guard !boxes.isEmpty else { return }
-        cgContext.saveGState()
-        for box in boxes where box.rect.intersects(dirtyRect) {
+    /// The boxes round the blocks: each one's colour, then its border inside
+    /// its edges, the outer boxes before those inside them
+    static func forEachBlockBoxFill(
+        _ boxes: [STBlockBox], direction: STDirection, dirtyRect: CGRect, _ fill: (CGRect, STColor) -> Void
+    ) {
+        for box in boxes where box.rect.overlaps(dirtyRect) {
             let style = box.style
             if let backgroundColor = style.backgroundColor {
-                cgContext.setFillColor(backgroundColor.cgColor)
-                cgContext.fill(box.rect)
+                fill(box.rect, backgroundColor)
             }
 
             // The border, a band inside each edge asked for. Start and end go
             // along the lines, before and after across them
             guard let borderColor = style.borderColor, style.borderWidth > 0 else { continue }
-            cgContext.setFillColor(borderColor.cgColor)
             let rect = box.rect
             let width = min(style.borderWidth, rect.width * 0.5, rect.height * 0.5)
             let isVertical = direction == .tbRl
@@ -268,39 +278,35 @@ struct STDecorations {
                 : CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: width)
             let after = isVertical ? CGRect(x: rect.minX, y: rect.minY, width: width, height: rect.height)
                 : CGRect(x: rect.minX, y: rect.maxY - width, width: rect.width, height: width)
-            if style.borderEdges.contains(.start) { cgContext.fill(start) }
-            if style.borderEdges.contains(.end) { cgContext.fill(end) }
-            if style.borderEdges.contains(.before) { cgContext.fill(before) }
-            if style.borderEdges.contains(.after) { cgContext.fill(after) }
+            if style.borderEdges.contains(.start) { fill(start, borderColor) }
+            if style.borderEdges.contains(.end) { fill(end, borderColor) }
+            if style.borderEdges.contains(.before) { fill(before, borderColor) }
+            if style.borderEdges.contains(.after) { fill(after, borderColor) }
         }
-        cgContext.restoreGState()
     }
 
-    /// Draws the tables given: the table's colour, the head's and each
-    /// cell's own, then the lines. A line between two cells is centred on
-    /// where they meet, and the lines round the table are inside it
-    static func drawTableBoxes(_ tables: [STTableBox], direction: STDirection, in cgContext: CGContext, dirtyRect: CGRect) {
-        guard !tables.isEmpty else { return }
+    /// The tables given: the table's colour, the head's and each cell's own,
+    /// then the lines. A line between two cells is centred on where they
+    /// meet, and the lines round the table are inside it
+    static func forEachTableBoxFill(
+        _ tables: [STTableBox], direction: STDirection, dirtyRect: CGRect, _ fill: (CGRect, STColor) -> Void
+    ) {
         let isVertical = direction == .tbRl
-        cgContext.saveGState()
-        for table in tables where table.rect.intersects(dirtyRect) {
+        for table in tables where table.rect.overlaps(dirtyRect) {
             let style = table.style
 
             // The colours
             if let color = style.backgroundColor {
-                cgContext.setFillColor(color.cgColor)
-                cgContext.fill(table.rect)
+                fill(table.rect, color)
             }
             for cell in table.cells {
                 guard let color = cell.backgroundColor ?? (cell.isHeader ? style.headerBackgroundColor : nil) else { continue }
-                cgContext.setFillColor(color.cgColor)
-                cgContext.fill(cell.rect)
+                fill(cell.rect, color)
             }
 
             // The lines. Each cell draws the line before it and the one at
             // its start, and the table the two at its far edges
             guard let borderColor = style.borderColor, style.borderWidth > 0 else { continue }
-            cgContext.setFillColor(borderColor.cgColor)
             let width = style.borderWidth
             let outer = table.rect
 
@@ -324,10 +330,10 @@ struct STDecorations {
             let inlineMax = isVertical ? outer.maxY : outer.maxX
             let tableBefore = isVertical ? blockMax - width * 0.5 : blockMin + width * 0.5
             let tableAfter = isVertical ? blockMin + width * 0.5 : blockMax - width * 0.5
-            cgContext.fill(beforeLine(at: tableBefore, from: inlineMin, to: inlineMax))
-            cgContext.fill(beforeLine(at: tableAfter, from: inlineMin, to: inlineMax))
-            cgContext.fill(startLine(at: inlineMin + width * 0.5, from: blockMin, to: blockMax))
-            cgContext.fill(startLine(at: inlineMax - width * 0.5, from: blockMin, to: blockMax))
+            fill(beforeLine(at: tableBefore, from: inlineMin, to: inlineMax), borderColor)
+            fill(beforeLine(at: tableAfter, from: inlineMin, to: inlineMax), borderColor)
+            fill(startLine(at: inlineMin + width * 0.5, from: blockMin, to: blockMax), borderColor)
+            fill(startLine(at: inlineMax - width * 0.5, from: blockMin, to: blockMax), borderColor)
 
             // And between the cells
             for cell in table.cells {
@@ -337,66 +343,14 @@ struct STDecorations {
                 let cellBlockMin = isVertical ? rect.minX : rect.minY
                 let cellBlockMax = isVertical ? rect.maxX : rect.maxY
                 if cell.row > 0 {
-                    cgContext.fill(beforeLine(
+                    fill(beforeLine(
                         at: isVertical ? cellBlockMax : cellBlockMin, from: cellInlineMin, to: cellInlineMax
-                    ))
+                    ), borderColor)
                 }
                 if cell.column > 0 {
-                    cgContext.fill(startLine(at: cellInlineMin, from: cellBlockMin, to: cellBlockMax))
+                    fill(startLine(at: cellInlineMin, from: cellBlockMin, to: cellBlockMax), borderColor)
                 }
             }
         }
-        cgContext.restoreGState()
-    }
-
-    /// Lays a highlight under the rectangles given, with its corners rounded
-    static func drawHighlight(_ rects: [CGRect], color: CGColor, in cgContext: CGContext) {
-        cgContext.saveGState()
-        cgContext.setFillColor(color)
-        for rect in rects {
-            let radius = min(4, rect.width * 0.25, rect.height * 0.25)
-            cgContext.addPath(CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil))
-        }
-        cgContext.fillPath()
-        cgContext.restoreGState()
-    }
-
-    /// Draws one emphasis mark in the box given
-    static func draw(_ mark: STEmphasisMark, in rect: CGRect, color: CGColor, cgContext: CGContext) {
-        cgContext.saveGState()
-        cgContext.setFillColor(color)
-        cgContext.setStrokeColor(color)
-
-        switch mark {
-        case .dot:
-            let size = rect.width * 0.6
-            cgContext.fillEllipse(in: CGRect(x: rect.midX - size * 0.5, y: rect.midY - size * 0.5, width: size, height: size))
-
-        case .circle:
-            let lineWidth = rect.width * 0.12
-            let size = rect.width * 0.75 - lineWidth
-            cgContext.setLineWidth(lineWidth)
-            cgContext.strokeEllipse(in: CGRect(x: rect.midX - size * 0.5, y: rect.midY - size * 0.5, width: size, height: size))
-
-        case .sesame:
-            // A drop, round at the bottom and drawn out to a point at the top
-            // right, as the sesame mark is written
-            let r = rect.width * 0.28
-            let center = CGPoint(x: rect.midX - r * 0.2, y: rect.midY + r * 0.35)
-            let tip = CGPoint(x: rect.midX + r * 0.9, y: rect.midY - r * 1.4)
-            let path = CGMutablePath()
-            path.move(to: tip)
-            path.addQuadCurve(
-                to: CGPoint(x: center.x - r, y: center.y),
-                control: CGPoint(x: center.x - r * 0.9, y: center.y - r * 1.2)
-            )
-            path.addArc(center: center, radius: r, startAngle: .pi, endAngle: 0, clockwise: true)
-            path.addQuadCurve(to: tip, control: CGPoint(x: center.x + r * 0.9, y: center.y - r * 0.6))
-            path.closeSubpath()
-            cgContext.addPath(path)
-            cgContext.fillPath()
-        }
-
-        cgContext.restoreGState()
     }
 }

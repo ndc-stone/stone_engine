@@ -129,3 +129,15 @@ extension Unicode.Scalar {
 extension UInt32 {
     var hex: String { "U+" + String(format: "%04X", self) }
 }
+
+#if !os(iOS) && !os(macOS)
+
+/// The named colours the tests use, which UIColor and NSColor have and
+/// STColor elsewhere does not
+extension STColor {
+    static let red = STColor(red: 1, green: 0, blue: 0, alpha: 1)
+    static let blue = STColor(red: 0, green: 0, blue: 1, alpha: 1)
+    static let yellow = STColor(red: 1, green: 1, blue: 0, alpha: 1)
+}
+
+#endif

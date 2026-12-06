@@ -11,6 +11,8 @@ STLayoutSnapshotTests.swift
     SNAPSHOT_RECORD=1 swift test --filter STLayoutSnapshotTests
   新しい内容を一時ファイルへ書き出し、期待値へコピーするコマンドをログに出す。
   iOS Simulator では環境変数名を TEST_RUNNER_SNAPSHOT_RECORD にして xcodebuild test を使う。
+  Android では SNAPSHOT_RECORD=1 scripts/test-android.sh --filter STLayoutSnapshotTests
+  （端末の Noto Sans CJK と Roboto で組んだ結果を __Snapshots__/android に書き戻す）。
 */
 
 import XCTest
@@ -196,16 +198,24 @@ final class STLayoutSnapshotTests: STEngineTestCase {
     private static var snapshotPlatform: String {
         #if os(iOS)
         return "iOS"
+        #elseif os(Android)
+        return "android"
         #else
         return "macOS"
         #endif
     }
 
     /// 期待値ファイルの場所。テストはサンドボックス内で動くので読み込み専用。
+    ///
+    /// Android の端末ではソースの場所が見えないので、`__Snapshots__` を
+    /// 端末に置いた場所を環境変数 `STONE_SNAPSHOTS` で渡す
+    /// （scripts/test-android.sh がそうする）。
     private static var baselineURL: URL {
-        return URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .appendingPathComponent("__Snapshots__")
+        let snapshots = ProcessInfo.processInfo.environment["STONE_SNAPSHOTS"].map { URL(fileURLWithPath: $0) }
+            ?? URL(fileURLWithPath: #filePath)
+                .deletingLastPathComponent()
+                .appendingPathComponent("__Snapshots__")
+        return snapshots
             .appendingPathComponent(snapshotPlatform)
             .appendingPathComponent(baselineName)
     }
@@ -216,10 +226,12 @@ final class STLayoutSnapshotTests: STEngineTestCase {
             .appendingPathComponent("stone-layout-snapshot.txt")
         try actual.write(to: url, atomically: true, encoding: .utf8)
 
+        #if os(iOS) || os(macOS)
         let attachment = XCTAttachment(string: actual)
         attachment.name = "layout-snapshot"
         attachment.lifetime = .keepAlways
         add(attachment)
+        #endif
 
         // 記録モードでは本文もログへ出す。アプリはサンドボックスの中にいて、
         // その一時ディレクトリが外から読めない環境があるため、ログが

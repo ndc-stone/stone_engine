@@ -7,14 +7,10 @@ Copyright 2024 Nihon Design Center.
 This software is licensed under the MIT License. See LICENSE for details.
 */
 
-#if os(iOS)
-import UIKit
-/// The colour a platform draws with
-public typealias STColor = UIColor
-#elseif os(macOS)
-import Cocoa
-/// The colour a platform draws with
-public typealias STColor = NSColor
+#if canImport(Darwin)
+import Foundation
+#else
+import FoundationEssentials
 #endif
 
 /// How a run of text is set apart from the text around it.
@@ -129,11 +125,7 @@ extension STStyle {
     /// The style a link is set in unless it is told otherwise: the colour
     /// the system sets links in
     public static var defaultLink: STStyle {
-        #if os(iOS)
-        STStyle(color: .link)
-        #elseif os(macOS)
-        STStyle(color: .linkColor)
-        #endif
+        STStyle(color: .defaultLinkColor)
     }
 
     /// Bold

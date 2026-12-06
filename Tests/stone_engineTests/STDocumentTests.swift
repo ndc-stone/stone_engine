@@ -278,6 +278,9 @@ final class STDocumentTests: STEngineTestCase {
         XCTAssertFalse(STMarkdownParser().isEqual(to: STMarkdownParser(rubyNotation: .aozora)))
     }
 
+    // The label is a view, which is Apple's only
+    #if os(iOS) || os(macOS)
+
     //--------------------------------------------------------------//
     // MARK: - Label
     //--------------------------------------------------------------//
@@ -300,4 +303,6 @@ final class STDocumentTests: STEngineTestCase {
         label.parseContent(into: context)
         XCTAssertEqual(runText(context), "文書")
     }
+
+    #endif // os(iOS) || os(macOS)
 }

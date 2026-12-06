@@ -4,6 +4,9 @@ STTextViewTextChangedTests.swift
 STTextView.textChanged の通知のテスト。
 */
 
+// The text view is Apple's only
+#if os(iOS) || os(macOS)
+
 import XCTest
 @testable import stone_engine
 
@@ -104,3 +107,5 @@ final class STTextViewTextChangedTests: XCTestCase {
     }
     #endif
 }
+
+#endif // os(iOS) || os(macOS)

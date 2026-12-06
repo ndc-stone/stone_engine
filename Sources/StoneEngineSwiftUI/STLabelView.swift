@@ -5,6 +5,8 @@ Copyright 2026 Nihon Design Center.
 This software is licensed under the MIT License. See LICENSE for details.
 */
 
+// SwiftUI is Apple's: on other platforms this module is empty
+#if canImport(SwiftUI)
 import SwiftUI
 import stone_engine
 
@@ -349,3 +351,5 @@ public final class STAttachmentHost {
     var view: NSView { hostingView }
     #endif
 }
+
+#endif // canImport(SwiftUI)

@@ -210,6 +210,7 @@ final class STBlockLayoutTests: STEngineTestCase {
         XCTAssertEqual(rect.maxX, lines[1].frame.maxX - (pitch * 2 + fontSize - 70) * 0.5, accuracy: 0.01)
     }
 
+
     //--------------------------------------------------------------//
     // MARK: - Markdown
     //--------------------------------------------------------------//
@@ -228,4 +229,5 @@ final class STBlockLayoutTests: STEngineTestCase {
         guard case .container(let code) = document.blocks[3] else { return XCTFail() }
         XCTAssertEqual(code.blocks.map(\.plainText), ["code"])
     }
+
 }

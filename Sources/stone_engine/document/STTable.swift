@@ -7,10 +7,10 @@ Copyright 2024 Nihon Design Center.
 This software is licensed under the MIT License. See LICENSE for details.
 */
 
-#if os(iOS)
-import UIKit
-#elseif os(macOS)
-import Cocoa
+#if canImport(Darwin)
+import Foundation
+#else
+import FoundationEssentials
 #endif
 
 /// A table: rows of cells, each cell holding blocks of its own.
@@ -197,11 +197,7 @@ public struct STTableStyle: Hashable {
     /// The colour the lines of a table are drawn in unless it is told
     /// otherwise
     public static var defaultBorderColor: STColor {
-        #if os(iOS)
-        UIColor.separator
-        #elseif os(macOS)
-        NSColor.separatorColor
-        #endif
+        .defaultSeparatorColor
     }
 
     /// The column at an index, which is as wide as it asks where none was

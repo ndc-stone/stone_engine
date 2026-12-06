@@ -4,6 +4,8 @@ StoneEngineSwiftUITests.swift
 SwiftUI ラッパーのテスト。実際に SwiftUI のビュー階層へ載せて確かめる。
 */
 
+// SwiftUI is Apple's: on other platforms this module is empty
+#if canImport(SwiftUI)
 import SwiftUI
 import XCTest
 import stone_engine
@@ -196,3 +198,5 @@ final class StoneEngineSwiftUITests: XCTestCase {
                        CGSize(width: 300, height: 288))
     }
 }
+
+#endif // canImport(SwiftUI)

@@ -49,9 +49,9 @@ final class STPerformanceTests: STEngineTestCase {
     private func medianSeconds(repeats: Int = 3, _ body: () -> Void) -> Double {
         var times = [Double]()
         for _ in 0 ..< repeats {
-            let start = CFAbsoluteTimeGetCurrent()
+            let start = ProcessInfo.processInfo.systemUptime
             body()
-            times.append(CFAbsoluteTimeGetCurrent() - start)
+            times.append(ProcessInfo.processInfo.systemUptime - start)
         }
         times.sort()
 
@@ -63,9 +63,9 @@ final class STPerformanceTests: STEngineTestCase {
     private func fastestSeconds(repeats: Int = 5, _ body: () -> Void) -> Double {
         var fastest = Double.greatestFiniteMagnitude
         for _ in 0 ..< repeats {
-            let start = CFAbsoluteTimeGetCurrent()
+            let start = ProcessInfo.processInfo.systemUptime
             body()
-            fastest = min(fastest, CFAbsoluteTimeGetCurrent() - start)
+            fastest = min(fastest, ProcessInfo.processInfo.systemUptime - start)
         }
 
         return fastest

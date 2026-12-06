@@ -7,27 +7,23 @@ Copyright 2024 Nihon Design Center.
 This software is licensed under the MIT License. See LICENSE for details.
 */
 
-#if os(iOS)
-import UIKit
-#elseif os(macOS)
-import Cocoa
+#if canImport(Darwin)
+import Foundation
+#else
+import FoundationEssentials
+#endif
+#if STONE_APPLE
+import CoreText
 #endif
 
 open class STFontManager {
     public init() {
     }
 
-    public static let fontNamesNeedToFlip = [
-        "AppleColorEmoji", 
-    ]
+    public static let fontNamesNeedToFlip = STFontBackend.fontNamesNeedToFlip
     
-    // Font name
-    private let defaultFontName = "HelveticaNeue"
-    private var scriptFontNames: [STScript: [String]] = [
-        .latin: ["HelveticaNeue"], 
-        .japanese: ["HiraginoSans-W3"],
-        .emoji: ["AppleColorEmoji", "ArialUnicodeMS", "MS-Gothic", "Menlo-Regular"],  
-    ]
+    // Font name. Each platform has faces of its own to start from
+    private var scriptFontNames: [STScript: [String]] = STFontBackend.defaultScriptFontNames
     private var possibleFontNames = [String]()
     private var possibleScripts = [STScript]()
     
@@ -70,7 +66,7 @@ open class STFontManager {
     
     // MARK: - Glyph metrics cache
     public struct GlyphMetrics {
-        public let glyph: CGGlyph
+        public let glyph: STGlyph
         public let advance: CGSize
         public let boundingRect: CGRect
     }
@@ -94,12 +90,12 @@ open class STFontManager {
     // Whether a single glyph of a flipping font is drawn from a colour bitmap
     struct GlyphFlipKey: Hashable {
         let fontId: Int
-        let glyph: CGGlyph
+        let glyph: STGlyph
     }
 
     // Caches (per-instance: fontId is an index into this instance's possibleFontNames)
     private var charToFontId = [Character: Int]()
-    private var fontCache = [FontCacheKey: CTFont]()
+    private var fontCache = [FontCacheKey: STPlatformFont]()
     private var glyphMetricsCache = [GlyphMetricsKey: GlyphMetrics]()
     private var glyphFlipCache = [GlyphFlipKey: Bool]()
 
@@ -174,11 +170,11 @@ extension STFontManager {
         // its fonts (an emoji sitting in the Dingbats or Miscellaneous
         // Technical block, say), and drawing it with the default font would
         // only produce .notdef, so any font that has the glyph is preferable.
-        let chars = uniChars(string: String(scalar))
-        var glyphs = [CGGlyph](repeating: 0, count: chars.count)
+        let chars = utf16Units(string: String(scalar))
+        var glyphs = [STGlyph](repeating: 0, count: chars.count)
         for fontId in fontIdSearchOrder(script: script) {
-            let ctFont = CTFontCreateWithName(possibleFontNames[fontId] as CFString, 17, nil)
-            if CTFontGetGlyphsForCharacters(ctFont, chars, &glyphs, chars.count), glyphs[0] > 0 {
+            let font = STFontBackend.makeFont(name: possibleFontNames[fontId], size: 17, isClockwise: false)
+            if STFontBackend.glyphs(for: chars, in: font, into: &glyphs), glyphs[0] > 0 {
                 return fontId
             }
         }
@@ -206,7 +202,22 @@ extension STFontManager {
         return possibleFontNames.firstIndex(of: fontName)
     }
 
+    #if STONE_APPLE
+    /// The CoreText face a font ID is set in at a size, turned over to be
+    /// drawn top down, and on its side where `isClockwise`
     public func ctFont(fontId: Int, size: CGFloat, isClockwise: Bool = false) -> CTFont {
+        #if STONE_OPENTYPE_FONTS
+        // The text is measured from the font files, and drawn with CoreText
+        let scaledSize = size * scriptFontScales[possibleScripts[fontId]]!
+        return STCoreTextFontBackend.makeFont(name: possibleFontNames[fontId], size: scaledSize, isClockwise: isClockwise)
+        #else
+        return platformFont(fontId: fontId, size: size, isClockwise: isClockwise)
+        #endif
+    }
+    #endif
+
+    /// The face a font ID is set in at a size, as the platform holds it
+    func platformFont(fontId: Int, size: CGFloat, isClockwise: Bool = false) -> STPlatformFont {
         // Decide font size
         let script = possibleScripts[fontId]
         let fontScale = scriptFontScales[script]!
@@ -218,18 +229,8 @@ extension STFontManager {
             return cachedFont
         }
         
-        // Get font name
-        let fontName = possibleFontNames[fontId]
-        
-        // Decide transform
-        var transform: CGAffineTransform = .identity
-        transform = transform.scaledBy(x: 1, y: -1)
-        if isClockwise {
-            transform = transform.rotated(by: .pi * -0.5)
-        }
-        
         // Create font and cache it with struct key
-        let font = CTFontCreateWithName(fontName as CFString, size, &transform)
+        let font = STFontBackend.makeFont(name: possibleFontNames[fontId], size: size, isClockwise: isClockwise)
         fontCache[cacheKey] = font
         
         return font
@@ -264,12 +265,12 @@ extension STFontManager {
     
     func ascent(fontId: Int, size: CGFloat) -> CGFloat {
         // Get descent
-        return CTFontGetAscent(ctFont(fontId: fontId, size: size))
+        return STFontBackend.ascent(of: platformFont(fontId: fontId, size: size))
     }
     
     func descent(fontId: Int, size: CGFloat) -> CGFloat {
         // Get descent
-        return CTFontGetDescent(ctFont(fontId: fontId, size: size))
+        return STFontBackend.descent(of: platformFont(fontId: fontId, size: size))
     }
 
     /// How tall a line has to be for the faces a text is set in, against the
@@ -313,7 +314,7 @@ extension STFontManager {
         // set at, which is not known here and does not change the answer: what
         // comes back is a ratio, and the metrics of a face scale with it.
         //
-        // The scale the script is set at is already in it. `ctFont` applies
+        // The scale the script is set at is already in it. `platformFont` applies
         // it, so a face set smaller than the text around it asks for less of
         // a line, which is what it should ask for
         let size = Self.metricsSize
@@ -394,7 +395,10 @@ extension STFontManager {
         return Self.fontNamesNeedToFlip.contains(fontName)
     }
 
-    func needsToFlip(fontId: Int, glyph: CGGlyph) -> Bool {
+    /// Whether the glyph is drawn from a colour bitmap of a face that comes
+    /// out upside down where the text is drawn top down, and so is to be
+    /// turned over on its own
+    public func needsToFlip(fontId: Int, glyph: STGlyph) -> Bool {
         // Check the font
         guard needsToFlip(fontId: fontId) else { return false }
 
@@ -410,8 +414,8 @@ extension STFontManager {
         // Only the bitmaps go through the flipped draw path, so an outline sent the
         // same way comes out upside down. A colour bitmap glyph has no outline to
         // hand back, which is what tells the two apart.
-        let ctFont = ctFont(fontId: fontId, size: 17)
-        let needsToFlip = CTFontCreatePathForGlyph(ctFont, glyph, nil) == nil
+        let font = platformFont(fontId: fontId, size: 17)
+        let needsToFlip = !STFontBackend.hasOutline(glyph: glyph, in: font)
         glyphFlipCache[key] = needsToFlip
 
         return needsToFlip
@@ -438,34 +442,31 @@ extension STFontManager {
         guard glyph > 0 else { return 0 }
         
         // Get advance
-        let ctFont = ctFont(fontId: fontId, size: size)
-        var glyphs: [CGGlyph] = [glyph]
+        let font = platformFont(fontId: fontId, size: size)
         var advances: [CGSize] = [.zero]
-        CTFontGetAdvancesForGlyphs(ctFont, .horizontal, &glyphs, &advances, 1)
+        STFontBackend.advances(of: [glyph], in: font, into: &advances)
         
         return advances[0].width
     }
 
-    func ellipsisGlyph(fontId: Int, direction: STDirection) -> CGGlyph {
-        // Get ct font
-        let ctFont = ctFont(fontId: fontId, size: 17)
-        
-        // Get ellipsis glyph
-        var glyph: CGGlyph = 0
-        var buf = [UniChar]()
+    func ellipsisGlyph(fontId: Int, direction: STDirection) -> STGlyph {
+        // Get the face
+        let font = platformFont(fontId: fontId, size: 17)
+
+        // Get ellipsis glyph, the first of the marks the face has
+        let candidates: [String]
         switch direction {
         case .lrTb:
-            buf = uniChars(string: Self.horizontalEllipsis)
-            if CTFontGetGlyphsForCharacters(ctFont, &buf, &glyph, buf.count), glyph > 0 { return glyph }
-            buf = uniChars(string: Self.middleHorizontalEllipsis)
-            if CTFontGetGlyphsForCharacters(ctFont, &buf, &glyph, buf.count), glyph > 0 { return glyph }
+            candidates = [Self.horizontalEllipsis, Self.middleHorizontalEllipsis]
         case .tbRl:
-            buf = uniChars(string: Self.verticalEllipsis)
-            if CTFontGetGlyphsForCharacters(ctFont, &buf, &glyph, buf.count), glyph > 0 { return glyph }
-            buf = uniChars(string: Self.presentationVerticalEllipsis)
-            if CTFontGetGlyphsForCharacters(ctFont, &buf, &glyph, buf.count), glyph > 0 { return glyph }
+            candidates = [Self.verticalEllipsis, Self.presentationVerticalEllipsis]
         }
-        
+        for candidate in candidates {
+            let units = utf16Units(string: candidate)
+            var glyphs = [STGlyph](repeating: 0, count: units.count)
+            if STFontBackend.glyphs(for: units, in: font, into: &glyphs), glyphs[0] > 0 { return glyphs[0] }
+        }
+
         // For not found
         return 0
     }
@@ -509,10 +510,6 @@ extension STFontManager {
     }
 }
 
-private func uniChars(string: String) -> [UniChar] {
-    // Get unichars
-    var buf = Array<UniChar>(repeating: 0, count: string.utf16.count)
-    for (i, c) in string.utf16.enumerated() { buf[i] = c }
-    
-    return buf
+private func utf16Units(string: String) -> [UInt16] {
+    Array(string.utf16)
 }
