@@ -40,4 +40,14 @@ internal object StoneNative {
     @JvmStatic external fun linkRects(handle: Long, index: Int): FloatArray?
 
     @JvmStatic external fun plainText(handle: Long): String
+
+    // Editing (Editing.swift): places are counted in characters
+
+    /** Where each character of the text begins in UTF-16, and its length after the last */
+    @JvmStatic external fun characterStarts(handle: Long): IntArray
+    @JvmStatic external fun cursorFrame(handle: Long, index: Int): FloatArray
+    @JvmStatic external fun closestIndex(handle: Long, x: Float, y: Float): Int
+    @JvmStatic external fun rangeRects(handle: Long, start: Int, end: Int): FloatArray
+    @JvmStatic external fun indexOnLine(handle: Long, index: Int, lines: Int, x: Float, y: Float): Int
+    @JvmStatic external fun lineRange(handle: Long, index: Int): IntArray
 }

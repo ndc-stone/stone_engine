@@ -11,6 +11,7 @@ import android.graphics.drawable.Drawable
 import android.view.View
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.ui.viewinterop.AndroidView
 
 /**
@@ -64,4 +65,43 @@ fun StoneLabel(
             if (view.attachmentViewProvider !== attachmentView) view.attachmentViewProvider = attachmentView
         },
     )
+}
+
+/**
+ * A [StoneTextView] in Compose: [value] edited where it is set, each change
+ * handed to [onValueChange].
+ *
+ * It grows with its text: put it in a scroll, horizontal for a vertical
+ * text, and it keeps the caret in view
+ */
+@Composable
+fun StoneTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    style: StoneLabelStyle = StoneLabelStyle(),
+    isEditable: Boolean = true,
+    /** Told the selection, in UTF-16, after each change: the same start and end for the caret */
+    onSelectionChange: ((start: Int, end: Int) -> Unit)? = null,
+) {
+    // AndroidView measures a view without the least size it is given: it
+    // is handed to the view, which grows from it, so that a vertical text
+    // starts at the right of the room it is given
+    BoxWithConstraints(modifier) {
+        val minimumWidth = constraints.minWidth
+        val minimumHeight = constraints.minHeight
+        AndroidView(
+            factory = { context -> StoneTextView(context).apply { text = value } },
+            update = { view ->
+                view.minimumWidth = minimumWidth
+                view.minimumHeight = minimumHeight
+                view.style = style
+                if (view.isEditable != isEditable) view.isEditable = isEditable
+                view.onTextChanged = null
+                if (view.text != value) view.text = value
+                view.onTextChanged = onValueChange
+                view.onSelectionChanged = onSelectionChange
+            },
+        )
+    }
 }

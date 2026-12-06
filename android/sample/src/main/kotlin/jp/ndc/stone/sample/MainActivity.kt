@@ -18,7 +18,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -41,6 +48,8 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import jp.ndc.stone.StoneAttachment
+import jp.ndc.stone.StoneDirection
+import jp.ndc.stone.StoneTextField
 import jp.ndc.stone.StoneBoxStyle
 import jp.ndc.stone.StoneEmphasisMark
 import jp.ndc.stone.StoneLabel
@@ -57,23 +66,74 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            var clicked by remember { mutableStateOf("リンクをタップしてください") }
-            Column(Modifier.fillMaxSize().background(ComposeColor.White).safeDrawingPadding()) {
-                BasicText(clicked, Modifier.fillMaxWidth().padding(12.dp), style = TextStyle(fontSize = 14.sp, color = ComposeColor.DarkGray))
-                // Vertical lines go from right to left: scrolled from the right end
-                val scroll = rememberScrollState(Int.MAX_VALUE)
-                Box(Modifier.fillMaxSize().horizontalScroll(scroll, reverseScrolling = false)) {
-                    StoneLabel(
-                        document = document,
-                        modifier = Modifier.fillMaxHeight().padding(16.dp),
-                        style = StoneLabelStyle(fontSize = 18f),
-                        onLinkClick = {
-                            Log.i("StoneSample", "link $it")
-                            clicked = "リンク: $it"
-                        },
-                        imageProvider = { id -> images[id] },
-                        attachmentView = { id -> if (id == "counter") counterView() else null },
-                    )
+            var page by remember { mutableIntStateOf(0) }
+            Column(Modifier.fillMaxSize().background(ComposeColor.White).safeDrawingPadding().imePadding()) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+                    for ((index, title) in listOf("表示", "縦書きの編集", "横書きの編集").withIndex()) {
+                        BasicText(
+                            title,
+                            Modifier
+                                .padding(end = 8.dp)
+                                .background(if (page == index) ComposeColor(0xFFE3E3E8) else ComposeColor.Transparent, RoundedCornerShape(6.dp))
+                                .clickable { page = index }
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            style = TextStyle(fontSize = 14.sp),
+                        )
+                    }
+                }
+                when (page) {
+                    0 -> LabelPage()
+                    1 -> EditorPage(StoneDirection.VERTICAL)
+                    else -> EditorPage(StoneDirection.HORIZONTAL)
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun LabelPage() {
+        var clicked by remember { mutableStateOf("リンクをタップしてください") }
+        Column(Modifier.fillMaxSize()) {
+            BasicText(clicked, Modifier.fillMaxWidth().padding(12.dp), style = TextStyle(fontSize = 14.sp, color = ComposeColor.DarkGray))
+            // Vertical lines go from right to left: scrolled from the right end
+            val scroll = rememberScrollState(Int.MAX_VALUE)
+            Box(Modifier.fillMaxSize().horizontalScroll(scroll)) {
+                StoneLabel(
+                    document = document,
+                    modifier = Modifier.fillMaxHeight().padding(16.dp),
+                    style = StoneLabelStyle(fontSize = 18f),
+                    onLinkClick = {
+                        Log.i("StoneSample", "link $it")
+                        clicked = "リンク: $it"
+                    },
+                    imageProvider = { id -> images[id] },
+                    attachmentView = { id -> if (id == "counter") counterView() else null },
+                )
+            }
+        }
+    }
+
+    /** A text edited where it is set, its length counted under it */
+    @Composable
+    private fun EditorPage(direction: StoneDirection) {
+        var text by remember { mutableStateOf("吾輩は猫である。名前はまだ無い。\nどこで生れたかとんと見当がつかぬ。") }
+        var selection by remember { mutableStateOf(0 to 0) }
+        Column(Modifier.fillMaxSize()) {
+            BasicText("${text.length} 文字　選択 ${selection.first}–${selection.second}", Modifier.fillMaxWidth().padding(horizontal = 12.dp), style = TextStyle(fontSize = 12.sp, color = ComposeColor.Gray))
+            val field = Modifier.background(ComposeColor(0xFFF7F7F9))
+            val style = StoneLabelStyle(direction = direction, fontSize = 18f)
+            // At least as big as the room on the screen, and growing out of it
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                val room = this
+                if (direction == StoneDirection.VERTICAL) {
+                    val scroll = rememberScrollState(Int.MAX_VALUE)
+                    Box(Modifier.fillMaxSize().horizontalScroll(scroll)) {
+                        StoneTextField(text, { text = it }, field.fillMaxHeight().widthIn(min = room.maxWidth), style) { start, end -> selection = start to end }
+                    }
+                } else {
+                    Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                        StoneTextField(text, { text = it }, field.fillMaxWidth().heightIn(min = room.maxHeight), style) { start, end -> selection = start to end }
+                    }
                 }
             }
         }

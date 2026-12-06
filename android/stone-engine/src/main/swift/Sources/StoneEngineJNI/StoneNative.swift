@@ -13,7 +13,7 @@ import stone_engine
 /// what it is to set, and what it last drew.
 ///
 /// Kotlin holds it by a number (see StoneNative.kt), and lets it go once
-private final class Label {
+final class Label {
     let context = STContext()
     var text: String?
     var document: STDocument?
@@ -50,7 +50,7 @@ private final class Label {
     }
 }
 
-private func label(_ handle: jlong) -> Label {
+func label(_ handle: jlong) -> Label {
     Unmanaged<Label>.fromOpaque(UnsafeRawPointer(bitPattern: Int(handle))!).takeUnretainedValue()
 }
 
@@ -289,7 +289,7 @@ public func StoneNative_plainText(_ env: UnsafeMutablePointer<JNIEnv?>, _ cls: j
 // MARK: - Values
 //--------------------------------------------------------------//
 
-private func floats(_ rect: CGRect) -> [Float] {
+func floats(_ rect: CGRect) -> [Float] {
     [Float(rect.minX), Float(rect.minY), Float(rect.width), Float(rect.height)]
 }
 

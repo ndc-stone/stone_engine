@@ -47,14 +47,14 @@ open class StoneLabelView @JvmOverloads constructor(
         protected fun finalize() = StoneNative.destroy(handle)
     }
     private val native = Native()
-    private val handle get() = native.handle
+    internal val handle get() = native.handle
 
     //--------------------------------------------------------------//
     // Content
     //--------------------------------------------------------------//
 
     /** A plain text, its readings written as [StoneLabelStyle.rubyNotation] says */
-    var text: String? = null
+    open var text: String? = null
         set(value) {
             field = value
             documentField = null
@@ -65,7 +65,7 @@ open class StoneLabelView @JvmOverloads constructor(
     private var documentField: StoneDocument? = null
 
     /** A rich text, set in place of [text] */
-    var document: StoneDocument?
+    open var document: StoneDocument?
         get() = documentField
         set(value) {
             documentField = value
@@ -114,7 +114,7 @@ open class StoneLabelView @JvmOverloads constructor(
     /** How far off a link a touch may land and still reach it, in dp */
     var linkHitTolerance: Float = 8f
 
-    private val density get() = resources.displayMetrics.density
+    internal val density get() = resources.displayMetrics.density
 
     init {
         setWillNotDraw(false)
@@ -122,9 +122,15 @@ open class StoneLabelView @JvmOverloads constructor(
         applyStyle()
     }
 
+    /** The font size in dp: the size in sp, as the user has asked text to be, in the dp the engine measures in */
+    internal val fontSizeDp: Float
+        get() = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, style.fontSize, resources.displayMetrics) / density
+
+    /** The style as the engine is given it: a subclass may hold some of it fixed */
+    internal open fun engineStyle(style: StoneLabelStyle) = style
+
     private fun applyStyle() {
-        // The size in sp, as the user has asked text to be, in the dp the engine measures in
-        val fontSizeDp = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, style.fontSize, resources.displayMetrics) / density
+        val style = engineStyle(style)
         StoneNative.setProperties(handle, style.ints(), style.floats(fontSizeDp))
     }
 
@@ -144,7 +150,7 @@ open class StoneLabelView @JvmOverloads constructor(
     private var displayList: StoneDisplayList? = null
     private var displayListKey: Triple<Int, Float, Float>? = null
 
-    private fun contentChanged() {
+    internal fun contentChanged() {
         contentVersion++
         finishTrackingLink(follow = false)
         requestLayout()
@@ -158,6 +164,9 @@ open class StoneLabelView @JvmOverloads constructor(
         return StoneNative.layout(handle, width, height)
     }
 
+    /** At least how big the text is to be measured, in dp: an empty text being edited has room for the caret */
+    internal open fun minimumTextSize(width: Float, height: Float): FloatArray = floatArrayOf(0f, 0f)
+
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         // Nothing to go by is as good as no end: a size no text reaches
         val unbounded = 1_000_000
@@ -165,8 +174,11 @@ open class StoneLabelView @JvmOverloads constructor(
             if (MeasureSpec.getMode(spec) == MeasureSpec.UNSPECIFIED) unbounded else MeasureSpec.getSize(spec)
 
         val rendered = layoutText(available(widthMeasureSpec), available(heightMeasureSpec))
-        fun measured(spec: Int, renderedDp: Float, padding: Int): Int {
-            val wanted = ceil(renderedDp * density).toInt() + padding
+        val minimum = minimumTextSize(rendered[0], rendered[1])
+        rendered[0] = maxOf(rendered[0], minimum[0])
+        rendered[1] = maxOf(rendered[1], minimum[1])
+        fun measured(spec: Int, renderedDp: Float, padding: Int, minimum: Int): Int {
+            val wanted = maxOf(ceil(renderedDp * density).toInt() + padding, minimum)
             return when (MeasureSpec.getMode(spec)) {
                 MeasureSpec.EXACTLY -> MeasureSpec.getSize(spec)
                 MeasureSpec.AT_MOST -> min(wanted, MeasureSpec.getSize(spec))
@@ -174,8 +186,8 @@ open class StoneLabelView @JvmOverloads constructor(
             }
         }
         setMeasuredDimension(
-            measured(widthMeasureSpec, rendered[0], paddingLeft + paddingRight),
-            measured(heightMeasureSpec, rendered[1], paddingTop + paddingBottom),
+            measured(widthMeasureSpec, rendered[0], paddingLeft + paddingRight, suggestedMinimumWidth),
+            measured(heightMeasureSpec, rendered[1], paddingTop + paddingBottom, suggestedMinimumHeight),
         )
     }
 
@@ -257,11 +269,21 @@ open class StoneLabelView @JvmOverloads constructor(
         clipDp.set(clipBounds)
         clipDp.inset(-1f, -1f)
 
-        list.draw(canvas, clipDp, imageProvider) { drawPressedLink(it) }
+        list.draw(canvas, clipDp, imageProvider) {
+            drawUnderText(it)
+            drawPressedLink(it)
+        }
+        drawOverText(canvas)
         canvas.restore()
 
         lastDrawMicros = (System.nanoTime() - start) / 1000f
     }
+
+    /** Drawn under the glyphs, in dp: a selection */
+    internal open fun drawUnderText(canvas: Canvas) {}
+
+    /** Drawn over the text, in dp: a caret, the handles of a selection */
+    internal open fun drawOverText(canvas: Canvas) {}
 
     //--------------------------------------------------------------//
     // Links
