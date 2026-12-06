@@ -172,6 +172,32 @@ final class STParserTests: STEngineTestCase {
         XCTAssertEqual(tokenTexts, ["第", "12", "章"], "数字がひとかたまりになっていない")
     }
 
+    /// .whole モードで単語に分けるとき、欧文と数字は単語ごとにまとまり、
+    /// 間の空白と約物はひとかたまりになること。日本語も辞書で語にまとまる。
+    /// Apple では Foundation、Android ではシステムの ICU が区切る。
+    func testWholeTokenizerDividesByWords() {
+        #if os(iOS) || os(macOS) || os(Android)
+        let latin = parse("Hello, world 2026", into: makeContext(punctuationMode: .whole))
+        XCTAssertEqual(
+            latin.tokens.map { String(latin.runChars[$0.runIdRange]) },
+            ["Hello", ", ", "world", " ", "2026"]
+        )
+
+        let japanese = parse("吾輩は猫である", into: makeContext(punctuationMode: .whole))
+        let japaneseTokens = japanese.tokens.map { String(japanese.runChars[$0.runIdRange]) }
+        XCTAssertEqual(japaneseTokens.joined(), "吾輩は猫である")
+        XCTAssertTrue(japaneseTokens.contains("吾輩"), "\(japaneseTokens)")
+        #endif
+    }
+
+    /// 単語に分けないときは、1 文字が 1 トークンになること。
+    func testWholeTokenizerWithoutWords() {
+        let context = makeContext(punctuationMode: .whole)
+        context.isDividedByWords = false
+        _ = parse("ab 猫", into: context)
+        XCTAssertEqual(context.tokens.map { String(context.runChars[$0.runIdRange]) }, ["a", "b", " ", "猫"])
+    }
+
     //--------------------------------------------------------------//
     // MARK: - ランのフラグ
     //--------------------------------------------------------------//

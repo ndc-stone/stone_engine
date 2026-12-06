@@ -7,7 +7,11 @@ Copyright 2024 Nihon Design Center.
 This software is licensed under the MIT License. See LICENSE for details.
 */
 
+#if canImport(Darwin)
 import Foundation
+#else
+import FoundationEssentials
+#endif
 
 /// Something set in a line among the characters: an image, or a view the
 /// label is given to put there.

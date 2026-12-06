@@ -25,6 +25,7 @@ internal object StoneNative {
 
     @JvmStatic external fun setText(handle: Long, text: String)
     @JvmStatic external fun setDocument(handle: Long, json: String): Boolean
+    @JvmStatic external fun setMarkdown(handle: Long, text: String)
 
     /** See [StoneLabelStyle.ints] and [StoneLabelStyle.floats] */
     @JvmStatic external fun setProperties(handle: Long, ints: IntArray, floats: FloatArray)

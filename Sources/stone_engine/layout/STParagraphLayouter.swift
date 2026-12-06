@@ -7,7 +7,11 @@ Copyright 2024 Nihon Design Center.
 This software is licensed under the MIT License. See LICENSE for details.
 */
 
+#if canImport(Darwin)
 import Foundation
+#else
+import FoundationEssentials
+#endif
 
 /// A place beside the lines the text is kept out of: a figure it runs
 /// around, and the margin round it, in the lines' own terms

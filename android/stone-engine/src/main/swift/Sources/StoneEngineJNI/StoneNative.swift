@@ -6,7 +6,11 @@ This software is licensed under the MIT License. See LICENSE for details.
 */
 
 import CJNI
+#if canImport(Darwin)
 import Foundation
+#else
+import FoundationEssentials
+#endif
 import stone_engine
 
 /// A label as the engine holds it for Kotlin: the context it is laid out in,
@@ -17,6 +21,10 @@ final class Label {
     let context = STContext()
     var text: String?
     var document: STDocument?
+
+    /// Whether the text is Markdown, read with the ruby notation the label
+    /// is set to
+    var isMarkdown = false
 
     /// Set again before the next layout
     var needsToParse = true
@@ -37,6 +45,9 @@ final class Label {
         let parser = STParser(context: context)
         if let document = document {
             parser.parse(document: document)
+        }
+        else if isMarkdown {
+            parser.parse(document: STMarkdownParser(rubyNotation: context.rubyNotation).document(from: text ?? ""))
         }
         else {
             parser.parse(text: text)
@@ -78,6 +89,17 @@ public func StoneNative_setText(_ env: UnsafeMutablePointer<JNIEnv?>, _ cls: jcl
     let label = label(handle)
     label.text = JNI(env: env).string(text)
     label.document = nil
+    label.isMarkdown = false
+    label.needsToParse = true
+}
+
+/// A text in Markdown, read with the ruby notation the label is set to
+@_cdecl("Java_jp_ndc_stone_StoneNative_setMarkdown")
+public func StoneNative_setMarkdown(_ env: UnsafeMutablePointer<JNIEnv?>, _ cls: jclass, _ handle: jlong, _ text: jstring) {
+    let label = label(handle)
+    label.text = JNI(env: env).string(text)
+    label.document = nil
+    label.isMarkdown = true
     label.needsToParse = true
 }
 
@@ -89,6 +111,7 @@ public func StoneNative_setDocument(_ env: UnsafeMutablePointer<JNIEnv?>, _ cls:
     guard let document = try? DocumentJSON.document(from: JNI(env: env).string(json)) else { return 0 }
     label.document = document
     label.text = nil
+    label.isMarkdown = false
     label.needsToParse = true
     return 1
 }
@@ -171,7 +194,7 @@ public func StoneNative_layout(
 @_cdecl("Java_jp_ndc_stone_StoneNative_displayList")
 public func StoneNative_displayList(_ env: UnsafeMutablePointer<JNIEnv?>, _ cls: jclass, _ handle: jlong) -> jobjectArray? {
     let label = label(handle)
-    let start = DispatchTime.now().uptimeNanoseconds
+    let start = ContinuousClock.now
     let list = label.displayList ?? STDisplayList(context: label.context)
     label.displayList = list
 
@@ -225,7 +248,8 @@ public func StoneNative_displayList(_ env: UnsafeMutablePointer<JNIEnv?>, _ cls:
         }
     }
 
-    let micros = Float(DispatchTime.now().uptimeNanoseconds - start) / 1000
+    let took = start.duration(to: .now).components
+    let micros = Float(took.seconds) * 1_000_000 + Float(took.attoseconds) / 1_000_000_000_000
     let size = label.context.renderedSize
 
     let jni = JNI(env: env)

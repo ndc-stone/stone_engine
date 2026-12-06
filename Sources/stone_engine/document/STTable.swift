@@ -7,7 +7,11 @@ Copyright 2024 Nihon Design Center.
 This software is licensed under the MIT License. See LICENSE for details.
 */
 
+#if canImport(Darwin)
 import Foundation
+#else
+import FoundationEssentials
+#endif
 
 /// A table: rows of cells, each cell holding blocks of its own.
 ///

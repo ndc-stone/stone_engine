@@ -46,6 +46,10 @@ let package = Package(
             swiftSettings: engineSettings,
             linkerSettings: [
                 .linkedLibrary("android", .when(platforms: [.android])),
+                // Swift's concurrency runs on libdispatch there, which
+                // Foundation would bring in and FoundationEssentials does not
+                .linkedLibrary("dispatch", .when(platforms: [.android])),
+                .linkedLibrary("BlocksRuntime", .when(platforms: [.android])),
             ]
         ),
         // Where the fonts of Android are, from the NDK

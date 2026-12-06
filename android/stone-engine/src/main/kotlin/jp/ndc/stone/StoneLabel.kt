@@ -32,7 +32,7 @@ fun StoneLabel(
         modifier = modifier,
         update = { view ->
             view.style = style
-            if (view.text != text || view.document != null) view.text = text
+            if (view.text != text || view.document != null || view.markdown != null) view.text = text
             view.onLinkClick = onLinkClick
         },
     )
@@ -63,6 +63,28 @@ fun StoneLabel(
             view.onLinkClick = onLinkClick
             if (view.imageProvider !== imageProvider) view.imageProvider = imageProvider
             if (view.attachmentViewProvider !== attachmentView) view.attachmentViewProvider = attachmentView
+        },
+    )
+}
+
+/**
+ * A [StoneLabelView] in Compose: a text in [markdown], read as
+ * [StoneLabelView.markdown] says
+ */
+@Composable
+fun StoneMarkdownLabel(
+    markdown: String,
+    modifier: Modifier = Modifier,
+    style: StoneLabelStyle = StoneLabelStyle(),
+    onLinkClick: ((String) -> Unit)? = null,
+) {
+    AndroidView(
+        factory = { StoneLabelView(it) },
+        modifier = modifier,
+        update = { view ->
+            view.style = style
+            if (view.markdown != markdown) view.markdown = markdown
+            view.onLinkClick = onLinkClick
         },
     )
 }

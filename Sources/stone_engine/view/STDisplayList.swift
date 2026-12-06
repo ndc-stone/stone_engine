@@ -5,7 +5,11 @@ Copyright 2026 Nihon Design Center.
 This software is licensed under the MIT License. See LICENSE for details.
 */
 
+#if canImport(Darwin)
 import Foundation
+#else
+import FoundationEssentials
+#endif
 
 /// Everything a laid out text draws, in the order it is drawn, as a platform
 /// that draws the text itself is to draw it: Android's Canvas, say, which

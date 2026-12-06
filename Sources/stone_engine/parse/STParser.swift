@@ -7,11 +7,18 @@ Copyright 2024 Nihon Design Center.
 This software is licensed under the MIT License. See LICENSE for details.
 */
 
+#if canImport(Darwin)
 import Foundation
+#else
+import FoundationEssentials
+#endif
 
 public class STParser {
+    // Told to whoever listens, on Apple's platforms, where views wait on them
+    #if canImport(Darwin)
     static let willParse = Notification.Name("STParserWillParse")
     static let didParse = Notification.Name("STParserDidParse")
+    #endif
 
     // Context
     let context: STContext
@@ -272,18 +279,32 @@ public class STParser {
             if charIndex > start { tokenRanges.append(start ..< charIndex) }
         }
 
-        // Words are found by Apple's Foundation only; elsewhere every
-        // character is a token of its own, as in a text not divided by words
+        // Words are found by Apple's Foundation, and on Android by the ICU of
+        // the system. Elsewhere, or where they are not asked for, every
+        // character is a token of its own
         #if STONE_APPLE
         let options: String.EnumerationOptions = context.isDividedByWords ? .byWords : .byComposedCharacterSequences
-        #else
-        let options: String.EnumerationOptions = .byComposedCharacterSequences
-        #endif
         text.enumerateSubstrings(in: text.startIndex ..< text.endIndex, options: options) { _, substringRange, _, _ in
             // Anything skipped before this substring is a token of its own
             emit(upTo: substringRange.lowerBound)
             emit(upTo: substringRange.upperBound)
         }
+        #else
+        if context.isDividedByWords, let words = STWordRanges(in: text) {
+            for word in words {
+                // Anything skipped before this word is a token of its own
+                emit(upTo: word.lowerBound)
+                emit(upTo: word.upperBound)
+            }
+        }
+        else {
+            tokenRanges.reserveCapacity(chars.count)
+            for index in 0 ..< chars.count {
+                tokenRanges.append(index ..< index + 1)
+            }
+            return
+        }
+        #endif
 
         // Trailing remainder
         emit(upTo: text.endIndex)
@@ -378,7 +399,9 @@ public class STParser {
 
     func parse(flat: STFlatText) {
         // Notify it
+        #if canImport(Darwin)
         NotificationCenter.default.post(name: Self.willParse, object: self)
+        #endif
 
         // Materialize the characters once. Every later pass indexes this array
         // instead of walking the string again.
@@ -570,7 +593,9 @@ public class STParser {
         tokenRanges.removeAll(keepingCapacity: false)
 
         // Notify it
+        #if canImport(Darwin)
         NotificationCenter.default.post(name: Self.didParse, object: self)
+        #endif
     }
 }
 

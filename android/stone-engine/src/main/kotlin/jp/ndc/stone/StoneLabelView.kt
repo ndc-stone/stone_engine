@@ -58,6 +58,7 @@ open class StoneLabelView @JvmOverloads constructor(
         set(value) {
             field = value
             documentField = null
+            markdownField = null
             StoneNative.setText(handle, value ?: "")
             contentChanged()
         }
@@ -69,10 +70,32 @@ open class StoneLabelView @JvmOverloads constructor(
         get() = documentField
         set(value) {
             documentField = value
+            markdownField = null
             if (value == null) {
                 StoneNative.setText(handle, text ?: "")
             } else {
                 check(StoneNative.setDocument(handle, value.toJson())) { "the engine could not read the document" }
+            }
+            contentChanged()
+        }
+
+    private var markdownField: String? = null
+
+    /**
+     * A text in Markdown, set in place of [text]: emphasis with sesame dots,
+     * strong emphasis in bold, lists, quotations and code in boxes, tables.
+     * Readings are read out of it as [StoneLabelStyle.rubyNotation] says
+     */
+    open var markdown: String?
+        get() = markdownField
+        set(value) {
+            documentField = null
+            if (value == null) {
+                markdownField = null
+                StoneNative.setText(handle, text ?: "")
+            } else {
+                markdownField = value
+                StoneNative.setMarkdown(handle, value)
             }
             contentChanged()
         }

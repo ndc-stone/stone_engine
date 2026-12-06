@@ -86,6 +86,12 @@ open class StoneTextView @JvmOverloads constructor(
             throw UnsupportedOperationException("a StoneTextView edits a plain text: set its text")
         }
 
+    override var markdown: String?
+        get() = null
+        set(value) {
+            throw UnsupportedOperationException("a StoneTextView edits a plain text: set its text")
+        }
+
     /** Whether the text can be changed, or only selected and copied */
     var isEditable: Boolean = true
         set(value) {

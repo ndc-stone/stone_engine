@@ -5,7 +5,11 @@ Copyright 2026 Nihon Design Center.
 This software is licensed under the MIT License. See LICENSE for details.
 */
 
+#if canImport(Darwin)
 import Foundation
+#else
+import FoundationEssentials
+#endif
 
 /// A face as a platform that draws the glyphs itself is to draw it: Android's
 /// Canvas, say, which is handed the glyphs the engine has set and draws them

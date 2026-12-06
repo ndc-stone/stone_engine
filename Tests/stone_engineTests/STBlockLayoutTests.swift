@@ -210,8 +210,6 @@ final class STBlockLayoutTests: STEngineTestCase {
         XCTAssertEqual(rect.maxX, lines[1].frame.maxX - (pitch * 2 + fontSize - 70) * 0.5, accuracy: 0.01)
     }
 
-    // Markdown is read by Foundation's AttributedString, on Apple's platforms only
-    #if os(iOS) || os(macOS)
 
     //--------------------------------------------------------------//
     // MARK: - Markdown
@@ -232,5 +230,4 @@ final class STBlockLayoutTests: STEngineTestCase {
         XCTAssertEqual(code.blocks.map(\.plainText), ["code"])
     }
 
-    #endif // os(iOS) || os(macOS)
 }

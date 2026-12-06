@@ -54,6 +54,8 @@ import jp.ndc.stone.StoneBoxStyle
 import jp.ndc.stone.StoneEmphasisMark
 import jp.ndc.stone.StoneLabel
 import jp.ndc.stone.StoneLabelStyle
+import jp.ndc.stone.StoneMarkdownLabel
+import jp.ndc.stone.StoneRubyNotation
 import jp.ndc.stone.StoneParagraphStyle
 import jp.ndc.stone.StoneStyle
 import jp.ndc.stone.StoneLineDecoration
@@ -69,7 +71,7 @@ class MainActivity : ComponentActivity() {
             var page by remember { mutableIntStateOf(0) }
             Column(Modifier.fillMaxSize().background(ComposeColor.White).safeDrawingPadding().imePadding()) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
-                    for ((index, title) in listOf("表示", "縦書きの編集", "横書きの編集").withIndex()) {
+                    for ((index, title) in listOf("表示", "Markdown", "縦書きの編集", "横書きの編集").withIndex()) {
                         BasicText(
                             title,
                             Modifier
@@ -83,7 +85,8 @@ class MainActivity : ComponentActivity() {
                 }
                 when (page) {
                     0 -> LabelPage()
-                    1 -> EditorPage(StoneDirection.VERTICAL)
+                    1 -> MarkdownPage()
+                    2 -> EditorPage(StoneDirection.VERTICAL)
                     else -> EditorPage(StoneDirection.HORIZONTAL)
                 }
             }
@@ -110,6 +113,20 @@ class MainActivity : ComponentActivity() {
                     attachmentView = { id -> if (id == "counter") counterView() else null },
                 )
             }
+        }
+    }
+
+    /** A text in Markdown, its readings written as Aozora Bunko writes them */
+    @Composable
+    private fun MarkdownPage() {
+        val scroll = rememberScrollState(Int.MAX_VALUE)
+        Box(Modifier.fillMaxSize().horizontalScroll(scroll)) {
+            StoneMarkdownLabel(
+                markdown,
+                Modifier.fillMaxHeight().padding(16.dp),
+                StoneLabelStyle(fontSize = 17f, rubyNotation = StoneRubyNotation.AOZORA),
+                onLinkClick = { Log.i("StoneSample", "link $it") },
+            )
         }
     }
 
@@ -157,6 +174,29 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    private val markdown = """
+        # 吾輩は猫である
+
+        吾輩は**猫**である。名前は*まだ*無い。｜何処《どこ》で生れたかとんと見当がつかぬ。
+        続きは[青空文庫](https://www.aozora.gr.jp/cards/000148/card789.html)で読めます。
+
+        - 主人は教師
+          - 胃弱
+        - 細君
+
+        1. 吾輩
+        2. 三毛子
+
+        > 吾輩はここで始めて人間というものを見た。
+
+        | 名前 | 種族 |
+        |---|:-:|
+        | 吾輩 | 猫 |
+        | 苦沙弥 | 人間 |
+
+        ~~取り消し~~と`code`、2026年12月7日。
+    """.trimIndent()
 
     private val document = stoneDocument {
         paragraph {

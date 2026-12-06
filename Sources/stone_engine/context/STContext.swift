@@ -7,7 +7,11 @@ Copyright 2024 Nihon Design Center.
 This software is licensed under the MIT License. See LICENSE for details.
 */
 
+#if canImport(Darwin)
 import Foundation
+#else
+import FoundationEssentials
+#endif
 
 open class STContext {
     public init() {
@@ -505,20 +509,20 @@ open class STContext {
     private func dx(from rect: CGRect, to point: CGPoint) -> CGFloat {
         // Calc distance X
         let dx = point.x - rect.midX
-        return sqrt(dx * dx)
+        return (dx * dx).squareRoot()
     }
     
     private func dy(from rect: CGRect, to point: CGPoint) -> CGFloat {
         // Calc distance Y
         let dy = point.y - rect.midY
-        return sqrt(dy * dy)
+        return (dy * dy).squareRoot()
     }
     
     private func distance(from rect: CGRect, to point: CGPoint) -> CGFloat {
         // Calc distance
         let dx = point.x - rect.midX
         let dy = point.y - rect.midY
-        return sqrt(dx * dx + dy * dy)
+        return (dx * dx + dy * dy).squareRoot()
     }
     
     private func closestRunIndexH(to point: CGPoint, range: Range<Int>?) -> Int {

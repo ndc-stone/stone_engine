@@ -7,21 +7,25 @@ Copyright 2024 Nihon Design Center.
 This software is licensed under the MIT License. See LICENSE for details.
 */
 
-// Read by Foundation's Markdown reader, which only Apple's Foundation has
-#if STONE_APPLE
+#if canImport(Darwin)
 import Foundation
+#else
+import FoundationEssentials
+#endif
 
 /// Reads Markdown into a document.
 ///
-/// Read by Foundation's own reader, and what it finds is put into the terms a
-/// Japanese text is set in. Emphasis, which is italic in Latin text, has no
+/// Read by the engine's own reader (`STMarkdownReader`), alike wherever the
+/// engine runs, and what it finds is put into the terms a Japanese text is
+/// set in. Emphasis, which is italic in Latin text, has no
 /// italic to go to here: it is marked with sesame dots beside the characters,
 /// which is how Japanese marks it. Strong emphasis is bold.
 ///
 /// A heading is a paragraph in bold. An item of a list is a paragraph begun
 /// with its bullet or its number, set in by an em for each list it stands in,
 /// and an item with a bullet hangs it out in front of its lines. A quotation
-/// and a block of code are set in boxes of their own. A table is a table, its
+/// and a block of code are set in boxes of their own. An image is set as the
+/// text written for it, and a thematic break is left out. A table is a table, its
 /// head in bold and its columns aligned as the Markdown asks.
 ///
 /// A line break that Markdown reads as a space — a line of the source that
@@ -48,49 +52,233 @@ public struct STMarkdownParser: STTextParser, Equatable {
     }
 
     public func document(from text: String) -> STDocument {
-        // Read the Markdown
-        let options = AttributedString.MarkdownParsingOptions(
-            interpretedSyntax: .full,
-            failurePolicy: .returnPartiallyParsedIfPossible
-        )
-        guard let attributed = try? AttributedString(markdown: text, options: options) else {
-            return STDocument(text: text)
+        let reader = STMarkdownReader(text: text)
+        var blocks = [STBlock]()
+        for block in reader.blocks {
+            append(block, list: nil, reader: reader, into: &blocks)
         }
+        return STDocument(blocks: blocks)
+    }
 
-        var builder = Builder(parser: self)
-        let characters = attributed.characters
-        for run in attributed.runs {
-            // Begin a new paragraph where the block changes
-            builder.enter(block: run.presentationIntent)
+    //--------------------------------------------------------------//
+    // MARK: - Blocks
+    //--------------------------------------------------------------//
 
-            // A line break
-            let inlineIntent = run.inlinePresentationIntent ?? []
-            if inlineIntent.contains(.lineBreak) {
-                builder.append([.lineBreak], link: run.link)
+    /// The list a block stands in: how deep in lists, and whether the
+    /// innermost of them is numbered
+    private struct ListPlace {
+        var depth: Int
+        var isOrdered: Bool
+    }
+
+    /// What a block of code is set in
+    static let codeStyle = STBoxStyle(
+        startPadding: 0.5, endPadding: 0.5,
+        backgroundColor: STColor.gray(white: 0.5, alpha: 0.12)
+    )
+
+    /// What a table is set in
+    static let tableStyle = STTableStyle(headerBackgroundColor: STColor.gray(white: 0.5, alpha: 0.12))
+
+    /// Adds the blocks a block of Markdown is set as. An item of a list begins
+    /// with `prefix`, its bullet or its number
+    private func append(
+        _ block: STMarkdownReader.Block, list: ListPlace?, prefix: [STInline] = [],
+        reader: STMarkdownReader, into blocks: inout [STBlock]
+    ) {
+        let style = paragraphStyle(in: list, isFirstInItem: !prefix.isEmpty)
+        switch block {
+        case .paragraph(let source):
+            blocks.append(.paragraph(STParagraph(prefix + inlines(reader.inlines(source), base: .plain), style: style)))
+
+        case .heading(let source):
+            blocks.append(.paragraph(STParagraph(prefix + inlines(reader.inlines(source), base: strongStyle), style: style)))
+
+        case .code(let code):
+            appendPrefix(prefix, style: style, into: &blocks)
+            let paragraph = STParagraph(code.isEmpty ? [] : [.text(code)], style: paragraphStyle(in: list, isFirstInItem: false))
+            blocks.append(.container(STContainer(style: Self.codeStyle, blocks: [.paragraph(paragraph)])))
+
+        case .quote(let children):
+            appendPrefix(prefix, style: style, into: &blocks)
+            var inner = [STBlock]()
+            for child in children {
+                append(child, list: list, reader: reader, into: &inner)
+            }
+            blocks.append(.container(STContainer(style: .quotation, blocks: inner)))
+
+        case .list(let isOrdered, let start, let items):
+            appendPrefix(prefix, style: style, into: &blocks)
+            let place = ListPlace(depth: (list?.depth ?? 0) + 1, isOrdered: isOrdered)
+            for (index, item) in items.enumerated() {
+                // Its bullet or its number, before the first of its blocks
+                let marker: [STInline] = [.text(isOrdered ? "\(start + index). " : "・")]
+                guard let first = item.first else {
+                    blocks.append(.paragraph(STParagraph(marker, style: paragraphStyle(in: place, isFirstInItem: true))))
+                    continue
+                }
+                append(first, list: place, prefix: marker, reader: reader, into: &blocks)
+                for child in item.dropFirst() {
+                    append(child, list: place, reader: reader, into: &blocks)
+                }
+            }
+
+        case .table(let alignments, let rows):
+            appendPrefix(prefix, style: style, into: &blocks)
+            blocks.append(.table(table(alignments: alignments, rows: rows, reader: reader)))
+
+        case .thematicBreak:
+            appendPrefix(prefix, style: style, into: &blocks)
+        }
+    }
+
+    /// The bullet of an item that begins with no paragraph, on a line of its own
+    private func appendPrefix(_ prefix: [STInline], style: STParagraphStyle, into blocks: inout [STBlock]) {
+        guard !prefix.isEmpty else { return }
+        blocks.append(.paragraph(STParagraph(prefix, style: style)))
+    }
+
+    /// How a paragraph in a list is set: in by an em for each list it stands
+    /// in, and the first of an item with a bullet hung out in front of its lines
+    private func paragraphStyle(in list: ListPlace?, isFirstInItem: Bool) -> STParagraphStyle {
+        guard let list = list else { return .plain }
+        if list.isOrdered {
+            return STParagraphStyle(startIndent: CGFloat(list.depth - 1))
+        }
+        return isFirstInItem
+            ? STParagraphStyle(firstLineIndent: -1, startIndent: CGFloat(list.depth))
+            : STParagraphStyle(startIndent: CGFloat(list.depth))
+    }
+
+    /// A table of the rows read: the first its head, in bold, each cell in its
+    /// column, and a cell left out or left empty an empty cell
+    private func table(alignments: [STTextAlign?], rows: [[String]], reader: STMarkdownReader) -> STTable {
+        let columnCount = alignments.count
+        var style = Self.tableStyle
+        style.columns = alignments.map { STTableColumn(textAlign: $0) }
+        return STTable(
+            rows: rows.enumerated().map { rowIndex, cells in
+                STTableRow(cells: (0 ..< columnCount).map { column in
+                    guard column < cells.count, !cells[column].isEmpty else { return STTableCell(blocks: []) }
+                    let content = inlines(reader.inlines(cells[column]), base: rowIndex == 0 ? strongStyle : .plain)
+                    return STTableCell(blocks: [.paragraph(STParagraph(content))])
+                })
+            },
+            style: style,
+            headerRowCount: rows.isEmpty ? 0 : 1
+        )
+    }
+
+    //--------------------------------------------------------------//
+    // MARK: - Inlines
+    //--------------------------------------------------------------//
+
+    /// A piece of a paragraph, in the style and the link it is in
+    private enum Piece {
+        case text(String, STStyle, URL?)
+        case softBreak(URL?)
+        case lineBreak(URL?)
+    }
+
+    /// The inlines of a paragraph read, in its style
+    private func inlines(_ read: [STMarkdownReader.Inline], base: STStyle) -> [STInline] {
+        var pieces = [Piece]()
+        gather(read, style: base, link: nil, into: &pieces)
+
+        // A line break read as a space goes between words of a Latin text,
+        // and not between the characters of a Japanese one
+        var resolved = [Piece]()
+        for (index, piece) in pieces.enumerated() {
+            guard case .softBreak(let link) = piece else {
+                resolved.append(piece)
                 continue
             }
-
-            // A line break read as a space, which goes between words of a
-            // Latin text and not between the characters of a Japanese one
-            var string = String(characters[run.range])
-            if inlineIntent.contains(.softBreak) {
-                let before = run.range.lowerBound > characters.startIndex
-                    ? characters[characters.index(before: run.range.lowerBound)] : nil
-                let after = run.range.upperBound < characters.endIndex
-                    ? characters[run.range.upperBound] : nil
-                let isLatin = (before?.isASCII ?? true) && (after?.isASCII ?? true)
-                guard isLatin else { continue }
-                string = " "
-            }
-
-            // The text, in its style
-            builder.append(
-                styled(inlines(fromText: string), intent: inlineIntent, isHeading: builder.isHeading),
-                link: run.link
-            )
+            let before = pieces[..<index].reversed().lazy.compactMap { piece -> Character? in
+                if case .text(let text, _, _) = piece { return text.last }
+                return nil
+            }.first
+            let after = pieces[(index + 1)...].lazy.compactMap { piece -> Character? in
+                if case .text(let text, _, _) = piece { return text.first }
+                return nil
+            }.first
+            guard (before?.isASCII ?? true) && (after?.isASCII ?? true) else { continue }
+            var style = base
+            if case .text(_, let previous, _)? = resolved.last { style = previous }
+            resolved.append(.text(" ", style, link))
         }
 
-        return builder.finish()
+        // Text in the same style and the same link together, the links
+        // made of what is in them
+        var result = [STInline]()
+        var link: URL?
+        var linkInlines = [STInline]()
+        var text = ""
+        var textStyle = STStyle.plain
+
+        func flushText() {
+            guard !text.isEmpty else { return }
+            let styled = self.styled(inlines(fromText: text), style: textStyle)
+            if link != nil { linkInlines += styled } else { result += styled }
+            text = ""
+        }
+        func flushLink() {
+            flushText()
+            guard let url = link else { return }
+            result.append(.link(STLink(url: url), linkInlines))
+            link = nil
+            linkInlines = []
+        }
+
+        for piece in resolved {
+            let pieceLink: URL?
+            switch piece {
+            case .text(_, _, let url), .softBreak(let url), .lineBreak(let url): pieceLink = url
+            }
+            if pieceLink != link {
+                flushLink()
+                link = pieceLink
+            }
+            switch piece {
+            case .text(let string, let style, _):
+                if style != textStyle {
+                    flushText()
+                    textStyle = style
+                }
+                text += string
+            case .lineBreak:
+                flushText()
+                if link != nil { linkInlines.append(.lineBreak) } else { result.append(.lineBreak) }
+            case .softBreak:
+                break
+            }
+        }
+        flushLink()
+        return result
+    }
+
+    /// The pieces of inlines read, each in the style of the emphasis it
+    /// stands in and the link it is in
+    private func gather(_ read: [STMarkdownReader.Inline], style: STStyle, link: URL?, into pieces: inout [Piece]) {
+        for inline in read {
+            switch inline {
+            case .text(let text), .code(let text):
+                pieces.append(.text(text, style, link))
+            case .softBreak:
+                pieces.append(.softBreak(link))
+            case .lineBreak:
+                pieces.append(.lineBreak(link))
+            case .emphasis(let children):
+                gather(children, style: style.applying(emphasisStyle), link: link, into: &pieces)
+            case .strong(let children):
+                gather(children, style: style.applying(strongStyle), link: link, into: &pieces)
+            case .strikethrough(let children):
+                gather(children, style: style.applying(STStyle(lineDecoration: .strikethrough)), link: link, into: &pieces)
+            case .link(let destination, let children):
+                gather(children, style: style, link: URL(string: destination) ?? link, into: &pieces)
+            case .image(let children):
+                gather(children, style: style, link: link, into: &pieces)
+            }
+        }
     }
 
     /// The text as it is set, with the readings written in it taken out
@@ -122,268 +310,8 @@ public struct STMarkdownParser: STTextParser, Equatable {
         return inlines
     }
 
-    /// The inlines in the style Markdown asked for
-    private func styled(_ inlines: [STInline], intent: InlinePresentationIntent, isHeading: Bool) -> [STInline] {
-        var style = STStyle.plain
-        if intent.contains(.stronglyEmphasized) || isHeading { style = style.applying(strongStyle) }
-        if intent.contains(.emphasized) { style = style.applying(emphasisStyle) }
-        if intent.contains(.strikethrough) { style = style.applying(STStyle(lineDecoration: .strikethrough)) }
-        return style.isPlain ? inlines : [.span(style, inlines)]
-    }
-
-    //--------------------------------------------------------------//
-    // MARK: - Builder
-    //--------------------------------------------------------------//
-
-    /// Gathers the runs Foundation read into paragraphs
-    private struct Builder {
-        let parser: STMarkdownParser
-
-        /// The cell of a table a paragraph is
-        struct Cell {
-            var table: Int
-            var row: Int
-            var column: Int
-            var isHeader: Bool
-            var alignments: [STTextAlign?]
-        }
-
-        /// The paragraphs, each with the boxes it stands in, outermost first,
-        /// and the cell of a table it is
-        private var paragraphs = [Item]()
-        typealias Item = (paragraph: STParagraph, boxes: [(id: Int, style: STBoxStyle)], cell: Cell?)
-        private var cell: Cell?
-        private var paragraphStyle = STParagraphStyle.plain
-        private var boxes = [(id: Int, style: STBoxStyle)]()
-        private var isCode = false
-        private var inlines = [STInline]()
-        private var blockIdentity: Int?
-        private var hasBlock = false
-        private(set) var isHeading = false
-
-        // The link being gathered: the runs of one link come one after
-        // another, styled differently perhaps, and are one link
-        private var link: URL?
-        private var linkInlines = [STInline]()
-
-        init(parser: STMarkdownParser) {
-            self.parser = parser
-        }
-
-        /// Goes into the block a run stands in, beginning a paragraph where it
-        /// is not the one the run before stood in
-        mutating func enter(block intent: PresentationIntent?) {
-            // The paragraph the run belongs to. A cell of a table is a
-            // paragraph of its own
-            let components = intent?.components ?? []
-            let identity = components.first?.identity
-
-            // For the same paragraph
-            if hasBlock, identity == blockIdentity {
-                return
-            }
-
-            // Begin a new one
-            flushParagraph()
-            hasBlock = true
-            blockIdentity = identity
-            cell = Self.cell(of: components)
-            isHeading = components.contains { if case .header = $0.kind { return true }; return false }
-                || cell?.isHeader == true
-            paragraphStyle = style(of: components)
-            boxes = components.reversed().compactMap { component in
-                switch component.kind {
-                case .blockQuote: return (component.identity, STBoxStyle.quotation)
-                case .codeBlock: return (component.identity, Self.codeStyle)
-                default: return nil
-                }
-            }
-            isCode = components.contains { if case .codeBlock = $0.kind { return true }; return false }
-            appendRaw(prefix(of: components))
-        }
-
-        /// What a block of code is set in
-        static let codeStyle = STBoxStyle(
-            startPadding: 0.5, endPadding: 0.5,
-            backgroundColor: STColor.gray(white: 0.5, alpha: 0.12)
-        )
-
-        /// How deep in lists a block stands
-        private func listDepth(of components: [PresentationIntent.IntentType]) -> Int {
-            components.filter { if case .listItem = $0.kind { return true }; return false }.count
-        }
-
-        /// How an item of a list is set: in by an em for each list it stands
-        /// in, and with its bullet hung out in front of its lines
-        private func style(of components: [PresentationIntent.IntentType]) -> STParagraphStyle {
-            let depth = listDepth(of: components)
-            guard depth > 0 else { return .plain }
-            let isOrdered = components.contains { if case .orderedList = $0.kind { return true }; return false }
-            return isOrdered
-                ? STParagraphStyle(startIndent: CGFloat(depth - 1))
-                : STParagraphStyle(firstLineIndent: -1, startIndent: CGFloat(depth))
-        }
-
-        /// The cell of a table a block is, where it is one
-        private static func cell(of components: [PresentationIntent.IntentType]) -> Cell? {
-            guard components.count > 2, case .tableCell(let column) = components[0].kind else { return nil }
-            var isHeader = false
-            switch components[1].kind {
-            case .tableHeaderRow: isHeader = true
-            case .tableRow: break
-            default: return nil
-            }
-            guard case .table(let columns) = components[2].kind else { return nil }
-            let alignments: [STTextAlign?] = columns.map {
-                switch $0.alignment {
-                case .center: return .center
-                case .right: return .trailng
-                default: return nil
-                }
-            }
-            return Cell(
-                table: components[2].identity, row: components[1].identity, column: column,
-                isHeader: isHeader, alignments: alignments
-            )
-        }
-
-        /// What a table is set in
-        static let tableStyle = STTableStyle(headerBackgroundColor: STColor.gray(white: 0.5, alpha: 0.12))
-
-        /// What an item of a list begins with: its bullet or its number
-        private func prefix(of components: [PresentationIntent.IntentType]) -> [STInline] {
-            guard let itemIndex = components.firstIndex(where: { if case .listItem = $0.kind { return true }; return false }),
-                  case .listItem(let ordinal) = components[itemIndex].kind,
-                  itemIndex + 1 < components.count
-            else { return [] }
-
-            // Its bullet or its number
-            switch components[itemIndex + 1].kind {
-            case .orderedList: return [.text("\(ordinal). ")]
-            default: return [.text("・")]
-            }
-        }
-
-        /// Adds text to the paragraph, outside any link
-        private mutating func appendRaw(_ newInlines: [STInline]) {
-            guard !newInlines.isEmpty else { return }
-            flushLink()
-            inlines.append(contentsOf: newInlines)
-        }
-
-        /// Adds text to the paragraph, in the link it leads to where it leads
-        /// anywhere
-        mutating func append(_ newInlines: [STInline], link: URL?) {
-            // Go on with the link being gathered
-            if let link = link, link == self.link {
-                linkInlines.append(contentsOf: newInlines)
-                return
-            }
-
-            // Or begin another
-            flushLink()
-            if let link = link {
-                self.link = link
-                linkInlines = newInlines
-            }
-            else {
-                inlines.append(contentsOf: newInlines)
-            }
-        }
-
-        private mutating func flushLink() {
-            guard let link = link else { return }
-            inlines.append(.link(STLink(url: link), linkInlines))
-            self.link = nil
-            linkInlines = []
-        }
-
-        private mutating func flushParagraph() {
-            flushLink()
-            guard hasBlock else { return }
-
-            // A block of code ends with the end of its last line, which is no
-            // line of its own
-            if isCode, case .text(let text)? = inlines.last, text.hasSuffix("\n") {
-                inlines[inlines.count - 1] = .text(String(text.dropLast()))
-            }
-
-            paragraphs.append((STParagraph(inlines, style: paragraphStyle), boxes, cell))
-            inlines = []
-        }
-
-        mutating func finish() -> STDocument {
-            flushParagraph()
-            return STDocument(blocks: Self.nest(paragraphs[...], depth: 0))
-        }
-
-        /// A table of the cells given: a row of each row they stand in, each
-        /// cell in its column, and a column left out an empty cell
-        private static func table(of items: ArraySlice<Item>) -> STTable {
-            var rows = [(id: Int, isHeader: Bool, cells: [Int: STParagraph])]()
-            var alignments = [STTextAlign?]()
-            for item in items {
-                guard let cell = item.cell else { continue }
-                alignments = cell.alignments
-                if rows.last?.id != cell.row {
-                    rows.append((cell.row, cell.isHeader, [:]))
-                }
-                rows[rows.count - 1].cells[cell.column] = item.paragraph
-            }
-            let columnCount = max(alignments.count, rows.map { ($0.cells.keys.max() ?? -1) + 1 }.max() ?? 0)
-            var style = tableStyle
-            style.columns = (0 ..< columnCount).map {
-                STTableColumn(textAlign: $0 < alignments.count ? alignments[$0] : nil)
-            }
-            return STTable(
-                rows: rows.map { row in
-                    STTableRow(cells: (0 ..< columnCount).map { column in
-                        STTableCell(blocks: row.cells[column].map { [.paragraph($0)] } ?? [])
-                    })
-                },
-                style: style,
-                headerRowCount: rows.prefix { $0.isHeader }.count
-            )
-        }
-
-        /// Puts the paragraphs that stand in the same box into it, and those
-        /// in boxes inside it into those
-        private static func nest(_ paragraphs: ArraySlice<Item>, depth: Int) -> [STBlock] {
-            var blocks = [STBlock]()
-            var index = paragraphs.startIndex
-            while index < paragraphs.endIndex {
-                let item = paragraphs[index]
-
-                // Standing in no box deeper than this
-                guard item.boxes.count > depth else {
-                    // The cells of a table, together
-                    if let cell = item.cell {
-                        var end = index + 1
-                        while end < paragraphs.endIndex, paragraphs[end].cell?.table == cell.table {
-                            end += 1
-                        }
-                        blocks.append(.table(table(of: paragraphs[index ..< end])))
-                        index = end
-                        continue
-                    }
-                    blocks.append(.paragraph(item.paragraph))
-                    index += 1
-                    continue
-                }
-
-                // Gather those in the same box
-                let box = item.boxes[depth]
-                var end = index + 1
-                while end < paragraphs.endIndex,
-                      paragraphs[end].boxes.count > depth,
-                      paragraphs[end].boxes[depth].id == box.id {
-                    end += 1
-                }
-                blocks.append(.container(STContainer(style: box.style, blocks: nest(paragraphs[index ..< end], depth: depth + 1))))
-                index = end
-            }
-            return blocks
-        }
+    /// The inlines in a style
+    private func styled(_ inlines: [STInline], style: STStyle) -> [STInline] {
+        style.isPlain ? inlines : [.span(style, inlines)]
     }
 }
-#endif

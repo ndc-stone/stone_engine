@@ -7,7 +7,11 @@ Copyright 2024 Nihon Design Center.
 This software is licensed under the MIT License. See LICENSE for details.
 */
 
+#if canImport(Darwin)
 import Foundation
+#else
+import FoundationEssentials
+#endif
 
 extension STContext {
     /// Where an attachment is drawn: in the em box of its line, centred
@@ -31,7 +35,7 @@ extension STContext {
             let em = adjustFontSize
             let pitch = adjustLineHeight
             let length = direction == .tbRl ? size.width : size.height
-            let lines = ceil(max(length - em, 0) / pitch - 0.0001)
+            let lines = (max(length - em, 0) / pitch - 0.0001).rounded(.up)
             let extent = lines * pitch + em
             switch direction {
             case .lrTb:

@@ -7,7 +7,11 @@
  This software is licensed under the MIT License. See LICENSE for details.
  */
 
+#if canImport(Darwin)
 import Foundation
+#else
+import FoundationEssentials
+#endif
 
 // Extension for reading big-endian values from UInt8 pointers
 extension UnsafePointer where Pointee == UInt8 {

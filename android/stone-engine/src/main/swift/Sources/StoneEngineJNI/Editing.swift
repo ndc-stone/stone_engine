@@ -6,7 +6,11 @@ This software is licensed under the MIT License. See LICENSE for details.
 */
 
 import CJNI
+#if canImport(Darwin)
 import Foundation
+#else
+import FoundationEssentials
+#endif
 import stone_engine
 
 // What a text being edited asks of the engine (StoneTextView.kt).

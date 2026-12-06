@@ -6,6 +6,10 @@
 #    The build below cannot see this: on a Mac the frameworks are there.
 # 2. The core builds without STONE_APPLE, with the Apple types Foundation lets
 #    through on a Mac taken away (see Sources/stone_engine/platform/STPortableCheck.swift).
+# 3. Where the Swift SDK for Android is installed, the core builds for Android,
+#    on FoundationEssentials alone: a Mac has no FoundationEssentials to build
+#    on, and the build in 2 cannot see what is only in the whole of Foundation.
+#    Set SKIP_ANDROID=1 to leave it out.
 #
 # Run from anywhere: scripts/check-portable.sh
 set -euo pipefail
@@ -39,3 +43,28 @@ fi
 STONE_PORTABLE_CHECK=1 swift build --target stone_engine \
     --scratch-path "${TMPDIR:-/tmp}/stone_engine-portable-check"
 echo "The core builds without Apple's frameworks"
+
+# 3. On Android, as android/stone-engine/build-swift.sh builds it
+ANDROID_HOME=${ANDROID_HOME:-$HOME/Library/Android/sdk}
+ANDROID_NDK_HOME=${ANDROID_NDK_HOME:-$ANDROID_HOME/ndk/30.0.16248370}
+SWIFT=${SWIFT:-$HOME/Library/Developer/Toolchains/swift-6.4.3-RELEASE.xctoolchain/usr/bin/swift}
+SWIFT_SDK=${SWIFT_SDK:-swift-6.4.3-RELEASE_android}
+if [ -n "${SKIP_ANDROID:-}" ] || [ ! -x "$SWIFT" ] || [ ! -d "$ANDROID_NDK_HOME" ] \
+    || ! "$SWIFT" sdk list 2>/dev/null | grep -qx "$SWIFT_SDK"; then
+    echo "The build for Android is skipped: no Swift SDK for Android here"
+    exit 0
+fi
+export ANDROID_HOME ANDROID_NDK_HOME ANDROID_NDK_ROOT=$ANDROID_NDK_HOME
+
+# SwiftPM sometimes says it finds no NDK where there is one, and is right
+# the next time
+for attempt in 1 2 3 4 5 6 7 8; do
+    if "$SWIFT" build --target stone_engine --swift-sdk "$SWIFT_SDK" \
+        --triple aarch64-unknown-linux-android29 \
+        --scratch-path "${TMPDIR:-/tmp}/stone_engine-portable-check-android"; then
+        break
+    fi
+    [ "$attempt" = 8 ] && exit 1
+    echo "check-portable.sh: building for Android again ($attempt)" >&2
+done
+echo "The core builds for Android on FoundationEssentials"

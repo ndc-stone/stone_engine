@@ -5,7 +5,11 @@ Copyright 2026 Nihon Design Center.
 This software is licensed under the MIT License. See LICENSE for details.
 */
 
+#if canImport(Darwin)
 import Foundation
+#else
+import FoundationEssentials
+#endif
 import stone_engine
 
 /// A document as Kotlin writes it (see StoneDocument.kt), read into the

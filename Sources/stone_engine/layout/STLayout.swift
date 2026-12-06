@@ -7,7 +7,11 @@ Copyright 2024 Nihon Design Center.
 This software is licensed under the MIT License. See LICENSE for details.
 */
 
+#if canImport(Darwin)
 import Foundation
+#else
+import FoundationEssentials
+#endif
 
 /// Lays a text out.
 ///
@@ -18,8 +22,11 @@ import Foundation
 /// out, and which of it is shown. The lines are then kept as `STLineBox`es,
 /// which is what is asked when the text is asked where it is
 public class STLayout {
+    // Told to whoever listens, on Apple's platforms, where views wait on them
+    #if canImport(Darwin)
     public static let willLayout = Notification.Name("STLayoutWillLayout")
     public static let didLayout = Notification.Name("STLayoutDidLayout")
+    #endif
 
     // Context
     public let context: STContext
@@ -488,7 +495,7 @@ public class STLayout {
                 if block.isAttachment, block.contentStart < context.runs.count {
                     let size = context.runs[block.contentStart].advance
                     let length = isVertical ? size.width : size.height
-                    attachmentSkip = Int(ceil(max(length - em, 0) / pitch - 0.0001))
+                    attachmentSkip = Int((max(length - em, 0) / pitch - 0.0001).rounded(.up))
                 }
                 previous = block
             }
@@ -737,7 +744,7 @@ public class STLayout {
         let blockLength = isVertical ? size.width : size.height
 
         // As many whole lines as it reaches over
-        let lines = 1 + Int(ceil(max(blockLength - em, 0) / pitch - 0.0001))
+        let lines = 1 + Int((max(blockLength - em, 0) / pitch - 0.0001).rounded(.up))
         let extent = CGFloat(lines - 1) * pitch + em
 
         // Find the first line it fits beside the figures already there
@@ -754,7 +761,7 @@ public class STLayout {
                 case .end: end = min(end, exclusion.inlineStart)
                 }
             }
-            guard end - start < inlineLength - 0.001, let nextEnd = overlapping.map(\.blockEnd).min() else { break }
+            guard end - start < inlineLength - 0.001, let nextEnd = overlapping.map({ $0.blockEnd }).min() else { break }
 
             // Go on past the first of them to end
             repeat { top += pitch } while top < nextEnd - 0.001
@@ -1626,7 +1633,9 @@ public class STLayout {
 
     public func layout() {
         // Notify it
+        #if canImport(Darwin)
         NotificationCenter.default.post(name: Self.willLayout, object: self)
+        #endif
 
         // Update layout version
         context.layoutVersion += 1
@@ -1676,7 +1685,9 @@ public class STLayout {
         context.lineBoxes = lineBoxes
 
         // Notify it
+        #if canImport(Darwin)
         NotificationCenter.default.post(name: Self.didLayout, object: self)
+        #endif
     }
 }
 
