@@ -7,6 +7,8 @@ Copyright 2024 Nihon Design Center.
 This software is licensed under the MIT License. See LICENSE for details.
 */
 
+// Read by Foundation's Markdown reader, which only Apple's Foundation has
+#if STONE_APPLE
 import Foundation
 
 /// Reads Markdown into a document.
@@ -384,3 +386,4 @@ public struct STMarkdownParser: STTextParser, Equatable {
         }
     }
 }
+#endif

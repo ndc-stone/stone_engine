@@ -11,9 +11,15 @@ import PackageDescription
 // build here rather than on another platform
 let isPortableCheck = Context.environment["STONE_PORTABLE_CHECK"] != nil
 
+// `STONE_OPENTYPE_FONTS=1 swift test` measures the text from the font files,
+// as it is measured on platforms without CoreText, and draws it with
+// CoreText, so that the two can be held against each other by the tests
+let readsFontFiles = Context.environment["STONE_OPENTYPE_FONTS"] != nil
+
 let engineSettings: [SwiftSetting] = isPortableCheck
     ? [.define("STONE_PORTABLE_CHECK")]
     : [.define("STONE_APPLE", .when(platforms: [.iOS, .macOS]))]
+        + (readsFontFiles ? [.define("STONE_OPENTYPE_FONTS")] : [])
 
 let package = Package(
     name: "stone_engine",
@@ -33,8 +39,18 @@ let package = Package(
     targets: [
         .target(
             name: "stone_engine",
+            dependencies: [
+                .target(name: "CStoneAndroid", condition: .when(platforms: [.android])),
+            ],
             exclude: isPortableCheck ? ["view/iOS", "view/macOS"] : [],
-            swiftSettings: engineSettings
+            swiftSettings: engineSettings,
+            linkerSettings: [
+                .linkedLibrary("android", .when(platforms: [.android])),
+            ]
+        ),
+        // Where the fonts of Android are, from the NDK
+        .target(
+            name: "CStoneAndroid"
         ),
         .target(
             name: "StoneEngineSwiftUI",

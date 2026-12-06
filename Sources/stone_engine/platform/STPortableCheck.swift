@@ -50,4 +50,11 @@ typealias CFData = Never
 
 @available(*, unavailable, message: "Not on every platform. Go through STFontBackend")
 typealias CFString = Never
+
+// Foundation reads Markdown into these on Apple's platforms only
+@available(*, unavailable, message: "Only in Apple's Foundation")
+typealias PresentationIntent = Never
+
+@available(*, unavailable, message: "Only in Apple's Foundation")
+typealias InlinePresentationIntent = Never
 #endif

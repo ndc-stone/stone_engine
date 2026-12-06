@@ -72,11 +72,14 @@ protocol STFontBackendProtocol {
     static func table(tag: UInt32, ofFontNamed name: String) -> Data?
 }
 
-/// The fonts of the platform being built for
-#if STONE_APPLE
+/// The fonts of the platform being built for: CoreText on Apple's platforms,
+/// and the font files read in Swift everywhere else. `STONE_OPENTYPE_FONTS`
+/// reads the files on Apple's platforms too, to hold the two against each
+/// other (see Package.swift)
+#if STONE_APPLE && !STONE_OPENTYPE_FONTS
 typealias STFontBackend = STCoreTextFontBackend
 #else
-typealias STFontBackend = STUnavailableFontBackend
+typealias STFontBackend = STOpenTypeFontBackend
 #endif
 
 /// A face at a size, as the platform holds it

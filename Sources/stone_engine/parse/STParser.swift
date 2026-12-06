@@ -272,7 +272,13 @@ public class STParser {
             if charIndex > start { tokenRanges.append(start ..< charIndex) }
         }
 
+        // Words are found by Apple's Foundation only; elsewhere every
+        // character is a token of its own, as in a text not divided by words
+        #if STONE_APPLE
         let options: String.EnumerationOptions = context.isDividedByWords ? .byWords : .byComposedCharacterSequences
+        #else
+        let options: String.EnumerationOptions = .byComposedCharacterSequences
+        #endif
         text.enumerateSubstrings(in: text.startIndex ..< text.endIndex, options: options) { _, substringRange, _, _ in
             // Anything skipped before this substring is a token of its own
             emit(upTo: substringRange.lowerBound)

@@ -202,7 +202,13 @@ extension STFontManager {
     /// The CoreText face a font ID is set in at a size, turned over to be
     /// drawn top down, and on its side where `isClockwise`
     public func ctFont(fontId: Int, size: CGFloat, isClockwise: Bool = false) -> CTFont {
-        platformFont(fontId: fontId, size: size, isClockwise: isClockwise)
+        #if STONE_OPENTYPE_FONTS
+        // The text is measured from the font files, and drawn with CoreText
+        let scaledSize = size * scriptFontScales[possibleScripts[fontId]]!
+        return STCoreTextFontBackend.makeFont(name: possibleFontNames[fontId], size: scaledSize, isClockwise: isClockwise)
+        #else
+        return platformFont(fontId: fontId, size: size, isClockwise: isClockwise)
+        #endif
     }
     #endif
 
@@ -385,7 +391,10 @@ extension STFontManager {
         return Self.fontNamesNeedToFlip.contains(fontName)
     }
 
-    func needsToFlip(fontId: Int, glyph: STGlyph) -> Bool {
+    /// Whether the glyph is drawn from a colour bitmap of a face that comes
+    /// out upside down where the text is drawn top down, and so is to be
+    /// turned over on its own
+    public func needsToFlip(fontId: Int, glyph: STGlyph) -> Bool {
         // Check the font
         guard needsToFlip(fontId: fontId) else { return false }
 
