@@ -1,5 +1,55 @@
 # 変更履歴
 
+## 0.8.0
+
+### 追加
+
+- Androidに対応した。組版のコアはSwiftのまま共有し、Androidでは描画と入力だけをKotlinで受け持つ。縦組み、禁則、ルビ、行取り、リッチテキスト、表、回り込みは、iOS・macOSと同じコードで組まれる
+  - Android 12（API 31）以降、arm64-v8aに対応する。ビルドには、Swift 6.4.3のツールチェーン、Swift SDK for Android、Android NDK r30が要る
+  - Gradleのプロジェクトを`android/`に置いた。ライブラリのモジュールが`stone-engine`、サンプルアプリが`sample`
+- Androidに`StoneLabelView`と、Composeの`StoneLabel`を追加した。縦組み・横組みのリッチテキストを表示する
+  - 文書は`stoneDocument { … }`で組み立てる。文字の装飾、圏点、ルビ、リンク、箱、表、行内の画像やビューが使える
+  - 描くのは画面に見えている範囲だけ
+  - リンクは押している間強調し、`onLinkClick`で受け取る
+  - 文中に置いたView（ComposeViewも可）を配置する
+  - 読み上げ用の文章をアクセシビリティに渡す
+- Androidで、`StoneLabelView.markdown`と、Composeの`StoneMarkdownLabel`を使ってMarkdownを表示できる。ルビは`rubyNotation`で記法を選べる
+- Androidに、編集できるテキストビュー`StoneTextView`と、Composeの`StoneTextField`を追加した
+  - IMEからの入力と変換。変換中の文字には下線を引く
+  - 選択とつまみ、ドラッグ中の拡大鏡、カット・コピー・ペースト・すべて選択のメニュー
+  - 元に戻す・やり直し。続けて打った文字はまとめて戻す
+  - ハードウェアキーボード。縦組みでは矢印キーを縦の向きに合わせる。Home / End、Shiftでの選択、Ctrlのショートカットに対応した
+  - キャレットが見えるようにスクロールする
+  - プレーンテキストだけを扱い、ルビ記法は読まない
+- Androidでは、フォントをNDKのフォントAPIで探す。既定はRoboto、Noto Sans CJK JP、Noto Color Emoji
+- Androidでは、全角・半角モードの単語の区切りを、システムのICUで求める
+- `STOpenTypeFontBackend`を追加した。CoreTextを使わずに、フォントファイルを直接読んで計測する
+  - Androidではこれを使う
+  - Appleでも`STONE_OPENTYPE_FONTS=1`を付けて試せる。`STOpenTypeFontBackendTests`でCoreTextの結果と突き合わせる
+- `STDisplayList`と`STDrawingFont`を追加した。描くもの（グリフ、塗り、線、添付）を、プラットフォームに依存しない形でまとめる
+- エンジンのテストをAndroidの端末で走らせる`scripts/test-android.sh`を追加した。Noto Sans CJKで組んだスナップショット（`__Snapshots__/android`）とも突き合わせる
+- `scripts/check-portable.sh`を追加した。コアがAppleのフレームワークなしでビルドできることを確かめる。Swift SDK for Androidがあれば、Android向けにもビルドする
+
+### 変更
+
+- コアをAppleのフレームワークから切り離した。iOSとmacOSでの組み上がり、速度、公開APIは変わらない
+  - フォントへの問い合わせは`STFontBackend`を通る
+  - `STGlyph`、`STImage`、`STAffineTransform`、`STColor`は、Appleではこれまでと同じ型
+  - Apple以外では、FoundationEssentialsだけを読み込む。幾何の型（`CGFloat`、`CGPoint`、`CGSize`、`CGRect`）はエンジン自身が持つ
+- `STMarkdownParser`は、エンジン自身の読み込みを使うようにした。CommonMarkに、GitHubの表と取り消し線を加えたものに対応する
+  - どのプラットフォームでも同じ結果になる
+  - FoundationのMarkdownの読み込みは使わなくなった
+  - 次の点は以前と結果が変わる
+    - 画像は代替テキストとして置く
+    - 区切り線は省く
+    - 番号付きリストは、書かれた番号から数える
+    - 項目の中に段落が続くとき、記号は最初の段落にだけ付ける
+
+### 修正
+
+- 縦組みで改行を横倒しにしないようにした
+- GSUBの置き換え（形式1）に対応した
+
 ## 0.7.0
 
 ### 追加
