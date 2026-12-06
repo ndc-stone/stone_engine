@@ -7,6 +7,7 @@ Copyright 2024 Nihon Design Center.
 This software is licensed under the MIT License. See LICENSE for details.
 */
 
+#if STONE_APPLE
 import CoreGraphics
 
 /// Draws the images set among the characters
@@ -39,3 +40,4 @@ enum STAttachmentDrawing {
         }
     }
 }
+#endif

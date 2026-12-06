@@ -7,7 +7,7 @@ Copyright 2024 Nihon Design Center.
 This software is licensed under the MIT License. See LICENSE for details.
 */
 
-import CoreGraphics
+import Foundation
 
 /// Something set in a line among the characters: an image, or a view the
 /// label is given to put there.
@@ -26,7 +26,7 @@ public struct STAttachment: Hashable {
     /// What is shown
     public enum Content: Hashable {
         /// An image, drawn by the label
-        case image(CGImage)
+        case image(STImage)
 
         /// A view, which the label asks for by the value given — see
         /// `STLabel.attachmentViewProvider`
@@ -57,7 +57,7 @@ public struct STAttachment: Hashable {
     }
 
     /// An image
-    public static func image(_ image: CGImage, size: CGSize, alignment: Alignment = .center) -> STAttachment {
+    public static func image(_ image: STImage, size: CGSize, alignment: Alignment = .center) -> STAttachment {
         STAttachment(.image(image), size: size, alignment: alignment)
     }
 

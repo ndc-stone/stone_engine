@@ -7,7 +7,7 @@ Copyright 2024 Nihon Design Center.
 This software is licensed under the MIT License. See LICENSE for details.
 */
 
-import QuartzCore
+import Foundation
 
 /// How a character is drawn as it comes out.
 ///
@@ -76,14 +76,14 @@ public struct STRevealDrawing {
     public let alpha: CGFloat
 
     /// Where it is drawn, against where it comes to rest
-    public let transform: CGAffineTransform
+    public let transform: STAffineTransform
 
     /// There, in its place, in its colour — which is every character that has
     /// finished arriving, and every character of a text that was never told to
     /// come out a character at a time
     public static let settled = STRevealDrawing(alpha: 1, transform: .identity)
 
-    public init(alpha: CGFloat, transform: CGAffineTransform) {
+    public init(alpha: CGFloat, transform: STAffineTransform) {
         self.alpha = alpha
         self.transform = transform
     }
@@ -183,7 +183,7 @@ extension STRevealAnimation {
             let offset = origin.offset(from: anchor, away: away)
             return .init(
                 alpha: min(1, progress * 2),
-                transform: CGAffineTransform(
+                transform: STAffineTransform(
                     translationX: offset.x, y: offset.y
                 )
             )
@@ -196,7 +196,7 @@ extension STRevealAnimation {
             let height = anchor.height * Self.dropHeightScale
             return .init(
                 alpha: min(1, progress * 2),
-                transform: CGAffineTransform(
+                transform: STAffineTransform(
                     translationX: 0, y: -height * (1 - fallen)
                 )
             )
@@ -280,8 +280,8 @@ extension STRevealAnimation {
         scaleY: CGFloat,
         rotation: CGFloat = 0,
         about point: CGPoint
-    ) -> CGAffineTransform {
-        return CGAffineTransform(translationX: point.x, y: point.y)
+    ) -> STAffineTransform {
+        return STAffineTransform(translationX: point.x, y: point.y)
             .rotated(by: rotation)
             .scaledBy(x: scaleX, y: scaleY)
             .translatedBy(x: -point.x, y: -point.y)
@@ -469,6 +469,6 @@ extension STContext {
         }
 
         revealingFromCharacterIndex = oldValue
-        revealingStartTime = CACurrentMediaTime()
+        revealingStartTime = STClock.now()
     }
 }

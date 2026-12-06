@@ -7,7 +7,7 @@ Copyright 2024 Nihon Design Center.
 This software is licensed under the MIT License. See LICENSE for details.
 */
 
-import CoreGraphics
+import Foundation
 
 extension STContext {
     /// Where an attachment is drawn: in the em box of its line, centred

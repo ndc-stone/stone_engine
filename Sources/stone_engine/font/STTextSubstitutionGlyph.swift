@@ -8,12 +8,6 @@
  */
 
 import Foundation
-import CoreText
-#if os(iOS)
-import UIKit
-#elseif os(macOS)
-import Cocoa
-#endif
 
 // Extension for reading big-endian values from UInt8 pointers
 extension UnsafePointer where Pointee == UInt8 {
@@ -68,16 +62,16 @@ class STTextSubstitutionGlyph {
     private static let vertBufferCount = 16
     private static var vertNumber = 0
     private static var vertFontNames: [String] = Array(repeating: "", count: vertBufferCount)
-    private static var vertGlyphs: [UnsafeMutablePointer<CGGlyph>?] = Array(repeating: nil, count: vertBufferCount)
+    private static var vertGlyphs: [UnsafeMutablePointer<STGlyph>?] = Array(repeating: nil, count: vertBufferCount)
 
     private static var prevFontName: String?
-    private static var gsubTable: CFData?
+    private static var gsubTable: Data?
 
     static func printTag(_ value: Int) {
         print("\(Character(UnicodeScalar(value >> 24)!))\(Character(UnicodeScalar((value & 0x00FF0000) >> 16)!))\(Character(UnicodeScalar((value & 0x0000FF00) >> 8)!))\(Character(UnicodeScalar(value & 0x000000FF)!))")
     }
 
-    private static func substituteGlyphIdWithLookupSubtable(lookupType: Int, subTablePtr: UnsafePointer<UInt8>, glyph: CGGlyph) -> CGGlyph {
+    private static func substituteGlyphIdWithLookupSubtable(lookupType: Int, subTablePtr: UnsafePointer<UInt8>, glyph: STGlyph) -> STGlyph {
         // Set sub table pointer
         var tmp6 = subTablePtr
 
@@ -181,7 +175,7 @@ class STTextSubstitutionGlyph {
                     // Read substitute glyph ID at coverage index
                     let substGlyph = tmp6.advanced(by: Int(coverageIndex) * 2).readBigEndianUInt16()
 
-                    return CGGlyph(substGlyph)
+                    return STGlyph(substGlyph)
 
                 default:
                     break
@@ -215,7 +209,7 @@ class STTextSubstitutionGlyph {
                 let alternateGlyph = tmp7.readBigEndianUInt16()
 
                 // Add glyph ID
-                return CGGlyph(alternateGlyph)
+                return STGlyph(alternateGlyph)
             }
 
             // Lookup type 7: Extension Substitution
@@ -244,20 +238,17 @@ class STTextSubstitutionGlyph {
         return 0
     }
 
-    private static func substituteGlyph(fontName: String, scriptTag: UInt32, featureTag: UInt32, glyph: CGGlyph) -> CGGlyph {
+    private static func substituteGlyph(fontName: String, scriptTag: UInt32, featureTag: UInt32, glyph: STGlyph) -> STGlyph {
         // For another font
         if prevFontName != fontName {
             // Set prev font name
             prevFontName = fontName
 
-            // Create ctFont
-            let font = CTFontCreateWithName(fontName as CFString, 18.0, nil)
-
             // Release old GSUB table
             gsubTable = nil
 
             // Get GSUB table
-            gsubTable = CTFontCopyTable(font, CTFontTableTag(kCTFontTableGSUB), CTFontTableOptions(rawValue: CTFontTableTag(0)))
+            gsubTable = STFontBackend.table(tag: STFontTableTag("GSUB"), ofFontNamed: fontName)
             if gsubTable == nil {
                 print("Failed to get GSUB table")
                 return 0
@@ -265,11 +256,18 @@ class STTextSubstitutionGlyph {
         }
 
         // Get root pointer
-        guard let gsubTable = gsubTable,
-              let rootPtr = CFDataGetBytePtr(gsubTable) else {
+        guard let gsubTable = gsubTable else {
             return 0
         }
+        return gsubTable.withUnsafeBytes { buffer -> STGlyph in
+            guard let rootPtr = buffer.bindMemory(to: UInt8.self).baseAddress else {
+                return 0
+            }
+            return substituteGlyph(gsubRoot: rootPtr, scriptTag: scriptTag, featureTag: featureTag, glyph: glyph)
+        }
+    }
 
+    private static func substituteGlyph(gsubRoot rootPtr: UnsafePointer<UInt8>, scriptTag: UInt32, featureTag: UInt32, glyph: STGlyph) -> STGlyph {
         var tmp = rootPtr
 
         // Read GSUB header
@@ -400,29 +398,26 @@ class STTextSubstitutionGlyph {
         return 0
     }
 
-    private static func setVerticalGlyphWithStrings(font: CTFont, glyphTable: UnsafeMutablePointer<CGGlyph>, normalStr: String, vertStr: String) {
-        // Get normal glyph
-        var normalUnichar: UniChar = 0
-        var normalGlyph: CGGlyph = 0
-
-        if let firstScalar = normalStr.unicodeScalars.first {
-            normalUnichar = UniChar(firstScalar.value)
+    private static func setVerticalGlyphWithStrings(font: STPlatformFont, glyphTable: UnsafeMutablePointer<STGlyph>, normalStr: String, vertStr: String) {
+        // The glyph for the first unit of a string
+        func glyph(of string: String) -> STGlyph {
+            var unit: UInt16 = 0
+            if let firstScalar = string.unicodeScalars.first {
+                unit = UInt16(truncatingIfNeeded: firstScalar.value)
+            }
+            var glyphs: [STGlyph] = [0]
+            STFontBackend.glyphs(for: [unit], in: font, into: &glyphs)
+            return glyphs[0]
         }
 
-        CTFontGetGlyphsForCharacters(font, [normalUnichar], &normalGlyph, 1)
+        // Get normal glyph
+        let normalGlyph = glyph(of: normalStr)
         if normalGlyph == 0 {
             print("Can't find glyph for \(normalStr)")
         }
 
         // Get vertical glyph
-        var vertUnichar: UniChar = 0
-        var vertGlyph: CGGlyph = 0
-
-        if let firstScalar = vertStr.unicodeScalars.first {
-            vertUnichar = UniChar(firstScalar.value)
-        }
-
-        CTFontGetGlyphsForCharacters(font, [vertUnichar], &vertGlyph, 1)
+        let vertGlyph = glyph(of: vertStr)
         if vertGlyph == 0 {
             print("Can't find glyph for \(vertStr)")
         }
@@ -433,7 +428,7 @@ class STTextSubstitutionGlyph {
         }
     }
 
-    public static func verticalSubstitutionGlyphWithGlyph(fontName: String, glyph: CGGlyph) -> CGGlyph {
+    public static func verticalSubstitutionGlyphWithGlyph(fontName: String, glyph: STGlyph) -> STGlyph {
         // Find buffer index. Not finding the font has to answer past the end
         // of what is registered: left at zero, a font with no table of its own
         // is handed the first font's, and a glyph ID stands for a different
@@ -457,7 +452,7 @@ class STTextSubstitutionGlyph {
                 vertFontNames[i] = fontName
 
                 // Allocate glyph table
-                let glyphTable = UnsafeMutablePointer<CGGlyph>.allocate(capacity: 65536)
+                let glyphTable = UnsafeMutablePointer<STGlyph>.allocate(capacity: 65536)
                 for j in 0..<65536 {
                     glyphTable[j] = 65535
                 }
@@ -467,7 +462,7 @@ class STTextSubstitutionGlyph {
                 vertNumber += 1
 
                 // Add special vertical glyphs, which has no vert values
-                let font = CTFontCreateWithName(fontName as CFString, 18.0, nil)
+                let font = STFontBackend.makeFont(name: fontName, size: 18.0, isClockwise: false)
                 // Set vert glyphs
                 setVerticalGlyphWithStrings(font: font, glyphTable: glyphTable, normalStr: "＜", vertStr: "︿")
                 setVerticalGlyphWithStrings(font: font, glyphTable: glyphTable, normalStr: "＞", vertStr: "﹀")
@@ -499,6 +494,6 @@ class STTextSubstitutionGlyph {
 }
 
 // Public API matching the original Objective-C function
-public func STTextVerticalSubstitutionGlyphWithGlyph(fontName: String, glyph: CGGlyph) -> CGGlyph {
+public func STTextVerticalSubstitutionGlyphWithGlyph(fontName: String, glyph: STGlyph) -> STGlyph {
     return STTextSubstitutionGlyph.verticalSubstitutionGlyphWithGlyph(fontName: fontName, glyph: glyph)
 }

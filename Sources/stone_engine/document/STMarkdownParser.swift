@@ -203,7 +203,7 @@ public struct STMarkdownParser: STTextParser, Equatable {
         /// What a block of code is set in
         static let codeStyle = STBoxStyle(
             startPadding: 0.5, endPadding: 0.5,
-            backgroundColor: STColor(white: 0.5, alpha: 0.12)
+            backgroundColor: STColor.gray(white: 0.5, alpha: 0.12)
         )
 
         /// How deep in lists a block stands
@@ -246,7 +246,7 @@ public struct STMarkdownParser: STTextParser, Equatable {
         }
 
         /// What a table is set in
-        static let tableStyle = STTableStyle(headerBackgroundColor: STColor(white: 0.5, alpha: 0.12))
+        static let tableStyle = STTableStyle(headerBackgroundColor: STColor.gray(white: 0.5, alpha: 0.12))
 
         /// What an item of a list begins with: its bullet or its number
         private func prefix(of components: [PresentationIntent.IntentType]) -> [STInline] {

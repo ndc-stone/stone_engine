@@ -7,11 +7,7 @@ Copyright 2024 Nihon Design Center.
 This software is licensed under the MIT License. See LICENSE for details.
 */
 
-#if os(iOS)
-import UIKit
-#elseif os(macOS)
-import Cocoa
-#endif
+import Foundation
 
 open class STContext {
     public init() {
@@ -170,25 +166,14 @@ open class STContext {
     public var adjustLineHeight: CGFloat { adjustFontSize * lineHeightScale }
 
     // Color
-    #if os(iOS)
-    public var textColor: UIColor = .label
-    public var selectedTextColor: UIColor = .label
-    public var selectedAreaColor: UIColor = .link
-    public var markedTextColor: UIColor = .label
-    #elseif os(macOS)
-    public var textColor: NSColor = .black // .label
-    public var selectedTextColor: NSColor = .black // .label
-    public var selectedAreaColor: NSColor = .blue // .link
-    public var markedTextColor: NSColor = .black // .label
-    #endif
+    public var textColor: STColor = .defaultTextColor
+    public var selectedTextColor: STColor = .defaultTextColor
+    public var selectedAreaColor: STColor = .defaultSelectedAreaColor
+    public var markedTextColor: STColor = .defaultTextColor
 
     // Border. Stroked around the glyphs, outside the shape they already have,
     // so the text keeps its own weight and the border widens it from there.
-    #if os(iOS)
-    public var borderColor: UIColor = .clear
-    #elseif os(macOS)
-    public var borderColor: NSColor = .clear
-    #endif
+    public var borderColor: STColor = .transparentColor
     public var borderWidth: CGFloat = 0
 
     // Features

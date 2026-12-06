@@ -7,11 +7,7 @@ Copyright 2024 Nihon Design Center.
 This software is licensed under the MIT License. See LICENSE for details.
 */
 
-#if os(iOS)
-import UIKit
-#elseif os(macOS)
-import Cocoa
-#endif
+import Foundation
 
 public class STParser {
     static let willParse = Notification.Name("STParserWillParse")
@@ -29,11 +25,11 @@ public class STParser {
     var rubies = [STRuby]()
 
     // Per-character working buffers, indexed in parallel with `chars`. Keeping the
-    // whole document in flat arrays lets the CoreText calls be batched per font
+    // whole document in flat arrays lets the font calls be batched per font
     // across the document, instead of once per token.
     private var chars = [Character]()
     private var charFontIds = [Int]()
-    private var charGlyphs = [CGGlyph]()
+    private var charGlyphs = [STGlyph]()
     private var charAdvances = [CGSize]()
     private var charBoundingRects = [CGRect]()
     private var charScalars = [UInt32]()
@@ -46,7 +42,7 @@ public class STParser {
     private var tokenRanges = [Range<Int>]()
 
     // Sentinel stored in charScalars for characters made of more than one scalar.
-    // Those need CoreText shaping and are never served from the metrics cache.
+    // Those need shaping and are never served from the metrics cache.
     private static let multiScalar = UInt32.max
 
     //--------------------------------------------------------------//
@@ -61,62 +57,43 @@ public class STParser {
     // MARK: - Glyph metrics
     //--------------------------------------------------------------//
 
-    private func composedGlyphMetrics(char: Character, baseFontId: Int, fontScale: CGFloat) -> (glyph: CGGlyph, advance: CGSize, boundingRect: CGRect, fontId: Int) {
+    private func composedGlyphMetrics(char: Character, baseFontId: Int, fontScale: CGFloat) -> (glyph: STGlyph, advance: CGSize, boundingRect: CGRect, fontId: Int) {
         let size = context.adjustFontSize * fontScale
-        let baseCTFont = context.fontManager.ctFont(fontId: baseFontId, size: size)
+        let baseFont = context.fontManager.platformFont(fontId: baseFontId, size: size)
 
-        // Shape the whole grapheme cluster through CoreText so OpenType ligatures apply
-        // (e.g. a regional-indicator pair such as 🇯🇵 collapses into a single flag glyph).
-        // CTFontGetGlyphsForCharacters would only cmap each scalar independently.
-        let attrStr = NSAttributedString(string: String(char), attributes: [
-            NSAttributedString.Key(kCTFontAttributeName as String): baseCTFont,
-        ])
-        let line = CTLineCreateWithAttributedString(attrStr as CFAttributedString)
-
-        // A composed emoji collapses to a single glyph in the first glyph run
-        let glyphRuns = CTLineGetGlyphRuns(line)
-        guard CFArrayGetCount(glyphRuns) > 0 else {
+        // Shape the whole grapheme cluster so OpenType ligatures apply (e.g. a
+        // regional-indicator pair such as 🇯🇵 collapses into a single flag glyph).
+        // Looking the scalars up one by one would only cmap each independently.
+        guard let shaped = STFontBackend.shapeCluster(String(char), in: baseFont) else {
             return (glyph: 0, advance: .zero, boundingRect: .zero, fontId: baseFontId)
         }
-        let glyphRun = unsafeBitCast(CFArrayGetValueAtIndex(glyphRuns, 0), to: CTRun.self)
-        guard CTRunGetGlyphCount(glyphRun) > 0 else {
-            return (glyph: 0, advance: .zero, boundingRect: .zero, fontId: baseFontId)
-        }
+        let glyph = shaped.glyph
 
-        // Take the first glyph
-        var glyph: CGGlyph = 0
-        CTRunGetGlyphs(glyphRun, CFRange(location: 0, length: 1), &glyph)
-
-        // Resolve the font CoreText actually used for this run. When the first scalar is not
-        // itself an emoji (keycap 1️⃣ / #️⃣, ❤️ …), CoreText substitutes the emoji font, so the
+        // Resolve the font the platform actually used. When the first scalar is not
+        // itself an emoji (keycap 1️⃣ / #️⃣, ❤️ …), the platform substitutes the emoji font, so the
         // glyph index belongs to that substituted font rather than baseFontId. Map it back to a
         // fontId so STLabel later draws the glyph with the matching font instead of baseFontId
         // (otherwise the emoji glyph index is drawn against the wrong font and renders garbage).
         var resolvedFontId = baseFontId
-        let attributes = CTRunGetAttributes(glyphRun) as NSDictionary
-        if let fontAttribute = attributes[kCTFontAttributeName as String] {
-            let runFont = fontAttribute as! CTFont
-            let runFontName = CTFontCopyPostScriptName(runFont) as String
-            if let mappedFontId = context.fontManager.fontId(fontName: runFontName) {
-                resolvedFontId = mappedFontId
-            }
+        if let runFontName = shaped.fontName,
+           let mappedFontId = context.fontManager.fontId(fontName: runFontName) {
+            resolvedFontId = mappedFontId
         }
 
         // Measure advance and bounding rect with the resolved font at its draw-time scale so the
         // stored metrics match the font the glyph will actually be drawn with.
-        let resolvedCTFont = context.fontManager.ctFont(fontId: resolvedFontId, size: size)
-        var g = glyph
-        var advance: CGSize = .zero
-        var boundingRect: CGRect = .zero
-        CTFontGetAdvancesForGlyphs(resolvedCTFont, .horizontal, &g, &advance, 1)
-        CTFontGetBoundingRectsForGlyphs(resolvedCTFont, .horizontal, &g, &boundingRect, 1)
+        let resolvedFont = context.fontManager.platformFont(fontId: resolvedFontId, size: size)
+        var advances: [CGSize] = [.zero]
+        var boundingRects: [CGRect] = [.zero]
+        STFontBackend.advances(of: [glyph], in: resolvedFont, into: &advances)
+        STFontBackend.boundingRects(of: [glyph], in: resolvedFont, into: &boundingRects)
 
-        return (glyph: glyph, advance: advance, boundingRect: boundingRect, fontId: resolvedFontId)
+        return (glyph: glyph, advance: advances[0], boundingRect: boundingRects[0], fontId: resolvedFontId)
     }
 
     // Resolves glyph, advance and bounding rect for every character. Cached
     // characters are served directly; the rest are grouped by font and measured
-    // with one set of CoreText calls per font, for the whole document.
+    // with one set of font calls per font, for the whole document.
     /// What a batch of characters is measured as: one font at one size.
     ///
     /// The size is in the key because a measurement belongs to the size it was
@@ -145,7 +122,7 @@ public class STParser {
             let scalar = charScalars[index]
             let fontScale = charFontScales[index]
 
-            // Multi-scalar characters need CoreText shaping and are not cached
+            // Multi-scalar characters need shaping and are not cached
             guard scalar != Self.multiScalar else {
                 let metrics = composedGlyphMetrics(
                     char: chars[index], baseFontId: charFontIds[index], fontScale: fontScale
@@ -176,15 +153,15 @@ public class STParser {
         for (batchKey, indices) in uncachedByFont {
             let fontId = batchKey.fontId
             let size = adjustFontSize * charFontScales[indices[0]]
-            let ctFont = fontManager.ctFont(fontId: fontId, size: size)
+            let font = fontManager.platformFont(fontId: fontId, size: size)
             let count = indices.count
 
             // Resolve glyphs. Characters outside the BMP have to be looked up on
             // their own: when a surrogate pair is followed by another character in
-            // the same buffer, CTFontGetGlyphsForCharacters fails and leaves the
-            // entries after it at 0, which then draw as .notdef.
-            var glyphs = [CGGlyph](repeating: 0, count: count)
-            var bmpUnits = [UniChar]()
+            // the same buffer, CoreText fails and leaves the entries after it at 0,
+            // which then draw as .notdef.
+            var glyphs = [STGlyph](repeating: 0, count: count)
+            var bmpUnits = [UInt16]()
             var bmpSlots = [Int]()
             bmpUnits.reserveCapacity(count)
             bmpSlots.reserveCapacity(count)
@@ -194,16 +171,16 @@ public class STParser {
                 if value > 0xFFFF {
                     // Look the surrogate pair up by itself
                     let v = value - 0x10000
-                    let pair: [UniChar] = [
-                        UniChar(0xD800 + (v >> 10)),
-                        UniChar(0xDC00 + (v & 0x3FF)),
+                    let pair: [UInt16] = [
+                        UInt16(0xD800 + (v >> 10)),
+                        UInt16(0xDC00 + (v & 0x3FF)),
                     ]
-                    var pairGlyphs = [CGGlyph](repeating: 0, count: 2)
-                    CTFontGetGlyphsForCharacters(ctFont, pair, &pairGlyphs, 2)
+                    var pairGlyphs = [STGlyph](repeating: 0, count: 2)
+                    STFontBackend.glyphs(for: pair, in: font, into: &pairGlyphs)
                     glyphs[k] = pairGlyphs[0]
                 }
                 else {
-                    bmpUnits.append(UniChar(value))
+                    bmpUnits.append(UInt16(value))
                     bmpSlots.append(k)
                 }
             }
@@ -211,8 +188,8 @@ public class STParser {
             // BMP characters are one unit each, so they map to the glyph array one
             // to one and can still be resolved with a single call per font
             if !bmpUnits.isEmpty {
-                var bmpGlyphs = [CGGlyph](repeating: 0, count: bmpUnits.count)
-                CTFontGetGlyphsForCharacters(ctFont, bmpUnits, &bmpGlyphs, bmpUnits.count)
+                var bmpGlyphs = [STGlyph](repeating: 0, count: bmpUnits.count)
+                STFontBackend.glyphs(for: bmpUnits, in: font, into: &bmpGlyphs)
                 for j in 0 ..< bmpSlots.count {
                     glyphs[bmpSlots[j]] = bmpGlyphs[j]
                 }
@@ -222,8 +199,8 @@ public class STParser {
             // ones the horizontal glyph reported, as they were before
             var advances = [CGSize](repeating: .zero, count: count)
             var boundingRects = [CGRect](repeating: .zero, count: count)
-            CTFontGetAdvancesForGlyphs(ctFont, .horizontal, &glyphs, &advances, count)
-            CTFontGetBoundingRectsForGlyphs(ctFont, .horizontal, &glyphs, &boundingRects, count)
+            STFontBackend.advances(of: glyphs, in: font, into: &advances)
+            STFontBackend.boundingRects(of: glyphs, in: font, into: &boundingRects)
 
             // Substitute vertical forms for Japanese characters
             if isVertical {

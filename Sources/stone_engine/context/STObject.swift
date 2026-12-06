@@ -7,11 +7,7 @@ Copyright 2024 Nihon Design Center.
 This software is licensed under the MIT License. See LICENSE for details.
 */
 
-#if os(iOS)
-import UIKit
-#elseif os(macOS)
-import Cocoa
-#endif
+import Foundation
 
 extension Unicode.Scalar {
     var unicodeCategory: STUnicodeCategory? {
@@ -626,7 +622,7 @@ public struct STRun {
     public var scalar: UInt32
     public var flags: STRunFlags
     public var punctuation: STPunctuation
-    public var glyph: CGGlyph
+    public var glyph: STGlyph
     public var advance: CGSize
     public var boundingRect: CGRect
     public var position: CGPoint
