@@ -153,11 +153,11 @@ class STTextSubstitutionGlyph {
                 switch substFormat {
                     // Subst format 1
                 case 1:
-                    // Read delta glyph ID
+                    // The glyph ID and a delta added to it, modulo 65536
                     let deltaGlyphId = tmp6.readBigEndianUInt16()
-                    tmp6 = tmp6.advanced(by: 2)
 
-                    print("Not implemented yet, subst format 1")
+                    if coverageIndex == -1 { return 0 }
+                    return STGlyph(UInt16(truncatingIfNeeded: Int(glyph) + Int(deltaGlyphId)))
 
                     // Subst format 2
                 case 2:

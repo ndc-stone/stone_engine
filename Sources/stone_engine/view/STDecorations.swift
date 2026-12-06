@@ -206,7 +206,7 @@ struct STDecorations {
     /// The emphasis marks of the characters that have come out, each with the
     /// box it is drawn in
     func forEachMark(dirtyRect: CGRect, isShown: (Int) -> Bool, _ draw: (STEmphasisMark, CGRect, STColor) -> Void) {
-        for item in marks where item.rect.intersects(dirtyRect) && isShown(item.characterIndex) {
+        for item in marks where item.rect.overlaps(dirtyRect) && isShown(item.characterIndex) {
             guard case .mark(let mark) = item.kind else { continue }
             draw(mark, item.rect, item.color)
         }
@@ -225,7 +225,7 @@ struct STDecorations {
         }
 
         for item in items {
-            guard item.rect.intersects(dirtyRect), isShown(item.characterIndex) else { continue }
+            guard item.rect.overlaps(dirtyRect), isShown(item.characterIndex) else { continue }
 
             // Joined to the one before, where it goes on from it
             if var last = pending,
@@ -246,7 +246,7 @@ struct STDecorations {
     }
 
     private static func meets(_ a: CGRect, _ b: CGRect) -> Bool {
-        a.insetBy(dx: -1, dy: -1).intersects(b)
+        a.insetBy(dx: -1, dy: -1).overlaps(b)
     }
 
     /// The boxes round the blocks: each one's colour, then its border inside
@@ -254,7 +254,7 @@ struct STDecorations {
     static func forEachBlockBoxFill(
         _ boxes: [STBlockBox], direction: STDirection, dirtyRect: CGRect, _ fill: (CGRect, STColor) -> Void
     ) {
-        for box in boxes where box.rect.intersects(dirtyRect) {
+        for box in boxes where box.rect.overlaps(dirtyRect) {
             let style = box.style
             if let backgroundColor = style.backgroundColor {
                 fill(box.rect, backgroundColor)
@@ -288,7 +288,7 @@ struct STDecorations {
         _ tables: [STTableBox], direction: STDirection, dirtyRect: CGRect, _ fill: (CGRect, STColor) -> Void
     ) {
         let isVertical = direction == .tbRl
-        for table in tables where table.rect.intersects(dirtyRect) {
+        for table in tables where table.rect.overlaps(dirtyRect) {
             let style = table.style
 
             // The colours

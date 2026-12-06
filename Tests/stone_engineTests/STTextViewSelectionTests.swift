@@ -4,6 +4,9 @@ STTextViewSelectionTests.swift
 本文が短くなったときに、選択範囲と変換中の範囲が本文の外に残らないことのテスト。
 */
 
+// The text view is Apple's only
+#if os(iOS) || os(macOS)
+
 import XCTest
 @testable import stone_engine
 
@@ -86,3 +89,5 @@ final class STTextViewSelectionTests: XCTestCase {
         XCTAssertEqual(textView.selectedSTTextRange.range, 1 ..< 1)
     }
 }
+
+#endif // os(iOS) || os(macOS)

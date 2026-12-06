@@ -1196,7 +1196,7 @@ public class STLayout {
                 // on a line the text is allowed as well as inside the room:
                 // the run before a line that is not to be there is the last
                 // one shown
-                let isShown = renderFrame.intersects(runs[i].frame)
+                let isShown = renderFrame.overlaps(runs[i].frame)
                 let nextIsShown: Bool
                 if i < runCount - 1 {
                     nextIsShown = context.isShownLine(runs[i + 1].line)

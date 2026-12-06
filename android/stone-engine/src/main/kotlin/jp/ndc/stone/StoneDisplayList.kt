@@ -26,7 +26,7 @@ import java.io.IOException
  * is drawn on
  */
 internal class StoneDisplayList(arrays: Array<Any?>) {
-    private val fontPaths = arrays[0] as Array<String>
+    internal val fontPaths = arrays[0] as Array<String>
     private val runInts = arrays[1] as IntArray
     private val runFloats = arrays[2] as FloatArray
     private val glyphs = arrays[3] as IntArray

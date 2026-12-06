@@ -226,6 +226,8 @@ final class STTableLayoutTests: STEngineTestCase {
         XCTAssertEqual(run(context, "後").frame.minY - run(context, "二").frame.minY, pitch * 2, accuracy: 0.01)
     }
 
+    // Markdown is read by Foundation's AttributedString, on Apple's platforms only
+    #if os(iOS) || os(macOS)
     func testMarkdownTable() {
         let document = STMarkdownParser().document(from: "| 語 | 読み |\n|---|:---:|\n| 猫 | ねこ |\n| 犬 | |")
         guard case .table(let table) = document.blocks.first else { return XCTFail("\(document.blocks)") }
@@ -239,4 +241,5 @@ final class STTableLayoutTests: STEngineTestCase {
         XCTAssertEqual(context.styles[run(context, "語").styleId], .bold, "見出しの行は太字")
         XCTAssertEqual(context.styles[run(context, "猫").styleId], .plain)
     }
+    #endif
 }

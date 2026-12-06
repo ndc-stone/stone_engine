@@ -29,9 +29,21 @@ final class STAndroidFontLocator: STFontLocator {
     /// "ja-JP" to have a Han character set in a Japanese face
     var locales: String
 
-    init(familyName: String = "sans-serif", locales: String = "ja-JP") {
+    /// Whether the system's matcher is asked: not in a process outside
+    /// the apps' (see above)
+    let usesMatcher: Bool
+
+    init(familyName: String = "sans-serif", locales: String = "ja-JP", usesMatcher: Bool = STAndroidFontLocator.isAppProcess) {
         self.familyName = familyName
         self.locales = locales
+        self.usesMatcher = usesMatcher
+    }
+
+    /// Whether this process is an app's, by its SELinux domain: untrusted_app,
+    /// platform_app and the like, where adb shell's is shell
+    static var isAppProcess: Bool {
+        guard let context = try? String(contentsOfFile: "/proc/self/attr/current", encoding: .utf8) else { return true }
+        return context.contains("app")
     }
 
     deinit {
@@ -48,7 +60,7 @@ final class STAndroidFontLocator: STFontLocator {
         if let path = pathsByName[name] { return path }
 
         // The faces the matcher sets the commonest characters in
-        if !isSeeded {
+        if !isSeeded, usesMatcher {
             isSeeded = true
             for text in Self.seedTexts {
                 _ = matchedFace(for: text)
@@ -77,7 +89,70 @@ final class STAndroidFontLocator: STFontLocator {
     }
 
     func fallbackFontName(for text: String, near name: String) -> String? {
-        matchedFace(for: text)
+        usesMatcher ? matchedFace(for: text) : listedFace(for: text)
+    }
+
+    /// Without the matcher: the first face in the system's list with the
+    /// text's first character, one for the preferred language before the
+    /// rest, and of a sequence one that joins it before one that does not
+    private func listedFace(for text: String) -> String? {
+        let scalars = text.unicodeScalars.map(\.value)
+        guard let first = scalars.first else { return nil }
+        let language = locales.split(separator: "-").first.map(String.init) ?? ""
+
+        var covering = [(face: STFontFace, isPreferred: Bool)]()
+        for listed in systemFaces where !listed.isItalic && listed.weight == 400 {
+            guard let face = face(listed), face.glyph(for: first) != 0 else { continue }
+            covering.append((face, listed.locale.split(separator: "-").first.map(String.init) == language))
+        }
+        let ordered = covering.filter(\.isPreferred) + covering.filter { !$0.isPreferred }
+        if scalars.count > 1,
+           let joining = ordered.first(where: { $0.face.ligature(of: scalars.map($0.face.glyph(for:))) != nil }) {
+            return joining.face.postScriptName
+        }
+        return ordered.first?.face.postScriptName
+    }
+
+    /// A face of the system's list, in its order
+    private struct ListedFace {
+        let path: String
+        let index: Int
+        let locale: String
+        let weight: Int
+        let isItalic: Bool
+    }
+
+    /// Every face the system lists, listed once
+    private lazy var systemFaces: [ListedFace] = {
+        guard let iterator = ASystemFontIterator_open() else { return [] }
+        defer { ASystemFontIterator_close(iterator) }
+        var faces = [ListedFace]()
+        while let font = ASystemFontIterator_next(iterator) {
+            faces.append(ListedFace(
+                path: String(cString: AFont_getFontFilePath(font)),
+                index: Int(AFont_getCollectionIndex(font)),
+                locale: AFont_getLocale(font).map { String(cString: $0) } ?? "",
+                weight: Int(AFont_getWeight(font)),
+                isItalic: AFont_isItalic(font)
+            ))
+            AFont_close(font)
+        }
+        return faces
+    }()
+
+    /// The faces of the files listed, opened once each
+    private var openedFaces = [FaceKey: STFontFace?]()
+
+    private func face(_ listed: ListedFace) -> STFontFace? {
+        let key = FaceKey(path: listed.path, index: listed.index)
+        if let face = openedFaces[key] { return face }
+        var face: STFontFace?
+        if let file = STFontFile(path: listed.path), listed.index < file.faceOffsets.count {
+            face = STFontFace(file: file, offset: file.faceOffsets[listed.index])
+        }
+        openedFaces[key] = face
+        if face != nil { readNames(at: listed.path) }
+        return face
     }
 
     /// The name of the face the matcher sets the start of the text in, its

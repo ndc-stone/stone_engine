@@ -213,6 +213,10 @@ final class STDocumentTests: STEngineTestCase {
         XCTAssertEqual(paragraph.plainText, "xab\n")
     }
 
+    // Markdown is read by Foundation's AttributedString, and the label is
+    // a view: both are Apple's only
+    #if os(iOS) || os(macOS)
+
     //--------------------------------------------------------------//
     // MARK: - Markdown
     //--------------------------------------------------------------//
@@ -300,4 +304,6 @@ final class STDocumentTests: STEngineTestCase {
         label.parseContent(into: context)
         XCTAssertEqual(runText(context), "文書")
     }
+
+    #endif // os(iOS) || os(macOS)
 }

@@ -785,6 +785,11 @@ open class STContext {
         guard direction == .tbRl else { return false }
         guard !run.flags.contains(.attachment) else { return false }
 
+        // A line break is not drawn, whichever face it fell to: one without
+        // a glyph for a carriage return sends it to a Latin face, as Noto
+        // Sans CJK does on Android
+        guard !run.isNewline else { return false }
+
         // The General Punctuation is set in the Japanese font, and on its side
         // (see STFontManager.isPunctuationSetInJapaneseFont)
         if STFontManager.isPunctuationSetInJapaneseFont(scalar: run.scalar),

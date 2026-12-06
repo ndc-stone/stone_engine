@@ -209,3 +209,16 @@ enum STClock {
         #endif
     }
 }
+
+extension CGRect {
+    /// Whether the two have something in common, as CoreGraphics decides it
+    /// on Apple's platforms: rectangles that only meet at an edge do not,
+    /// and one with no width or height inside the other does. Foundation
+    /// elsewhere counts those that meet at an edge as well, and a run just
+    /// past the room would be drawn there
+    func overlaps(_ other: CGRect) -> Bool {
+        guard !isNull, !other.isNull else { return false }
+        return minX < other.maxX && other.minX < maxX
+            && minY < other.maxY && other.minY < maxY
+    }
+}

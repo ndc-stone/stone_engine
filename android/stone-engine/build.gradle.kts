@@ -8,6 +8,7 @@ configure<com.android.build.gradle.LibraryExtension> {
     defaultConfig {
         minSdk = 31
         ndk { abiFilters += listOf("arm64-v8a") }
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildFeatures { compose = true }
     compileOptions {
@@ -24,6 +25,12 @@ dependencies {
     "implementation"("androidx.compose.ui:ui-android:1.8.3")
     "implementation"("androidx.compose.foundation:foundation-android:1.8.3")
     "implementation"("androidx.compose.runtime:runtime-android:1.8.3")
+
+    "androidTestImplementation"("androidx.test:runner:1.6.1")
+    "androidTestImplementation"("androidx.test:core:1.6.1")
+    "androidTestImplementation"("androidx.test.ext:junit:1.2.1")
+    // The version the sample has, which is in the cache, rather than the older one Compose asks for
+    "androidTestImplementation"("androidx.activity:activity-ktx:1.10.1")
 }
 
 // The engine, built for Android by build-swift.sh into src/main/jniLibs, when

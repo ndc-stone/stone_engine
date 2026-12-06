@@ -24,7 +24,7 @@ enum STAttachmentDrawing {
     ) {
         for (attachmentRun, rect) in attachments {
             guard case .image(let image) = attachmentRun.attachment.content,
-                  rect.intersects(dirtyRect)
+                  rect.overlaps(dirtyRect)
             else { continue }
 
             // Only once it has come out
