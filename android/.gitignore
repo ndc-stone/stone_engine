@@ -1,0 +1,7 @@
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+# Built by stone-engine/build-swift.sh
+stone-engine/src/main/jniLibs/
