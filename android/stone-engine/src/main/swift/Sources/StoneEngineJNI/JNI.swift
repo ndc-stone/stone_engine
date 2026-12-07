@@ -30,6 +30,23 @@ struct JNI {
         }
     }
 
+    /// The strings of a Java String[]. A null element is read as an empty
+    /// string, so that what comes back stands against the array one for one
+    func strings(_ array: jobjectArray) -> [String] {
+        let count = Int(functions.GetArrayLength(env, array))
+        var values = [String]()
+        values.reserveCapacity(count)
+        for index in 0 ..< count {
+            guard let element = functions.GetObjectArrayElement(env, array, jsize(index)) else {
+                values.append("")
+                continue
+            }
+            values.append(string(element))
+            functions.DeleteLocalRef(env, element)
+        }
+        return values
+    }
+
     func ints(_ array: jintArray) -> [Int32] {
         let count = Int(functions.GetArrayLength(env, array))
         var values = [Int32](repeating: 0, count: count)

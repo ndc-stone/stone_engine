@@ -331,6 +331,12 @@ extension STFontManager {
     // MARK: - Font name
     //--------------------------------------------------------------//
     
+    /// The faces the engine sets a kind of writing in where it is not told
+    /// otherwise, which differ from one platform to the next
+    public static func defaultFontNames(script: STScript) -> [String] {
+        return STFontBackend.defaultScriptFontNames[script] ?? []
+    }
+
     public func fontNames(script: STScript) -> [String] {
         // Get font names
         return scriptFontNames[script]!

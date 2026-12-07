@@ -6,6 +6,9 @@
 
 - Androidの`StoneLabelStyle`に`adjustsFontSizeToFitWidth`・`minimumScaleFactor`を加えた。与えられた範囲に収まるまで文字を小さくする。iOSの`STLabel`が持っていて、Androidからは届かなかったもの
 - `STFontFitter`を追加した。収まる大きさを探す二分探索をコアに出したもの。iOSの`STLabel.adjust()`とAndroidのJNIが同じ1本を使う
+- Androidの`StoneLabelStyle`に`fontName`を加えた。本文を組む書体をPostScript名で指定する。すべての文字種の先頭に置かれ、エンジンが自前で選ぶ書体がその後ろに残るので、端末にその書体がなくても本文が消えることはない
+  - 文字種ごとに指定したいときは`fontNames`に`StoneScript`ごとの並びを渡す
+- JNIに`StoneNative.setFontNames(handle:names:script:)`を追加した
 
 ## 0.8.0
 

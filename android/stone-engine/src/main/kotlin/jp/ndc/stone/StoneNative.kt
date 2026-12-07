@@ -30,6 +30,13 @@ internal object StoneNative {
     /** See [StoneLabelStyle.ints] and [StoneLabelStyle.floats] */
     @JvmStatic external fun setProperties(handle: Long, ints: IntArray, floats: FloatArray)
 
+    /**
+     * The faces one kind of writing is set in, most preferred first, by the
+     * PostScript name each font file carries. An empty array puts that
+     * writing back to the faces the engine picks itself
+     */
+    @JvmStatic external fun setFontNames(handle: Long, names: Array<String>, script: Int)
+
     /** The size the text comes to laid out in the size given, in dp */
     @JvmStatic external fun layout(handle: Long, width: Float, height: Float): FloatArray
 

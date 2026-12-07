@@ -25,6 +25,9 @@ enum class StoneDirectionAlign { START, MIDDLE, END }
 /** How a reading is written in a plain text: not at all, 青空文庫's ｜漢字《かんじ》, or {漢字|かんじ} */
 enum class StoneRubyNotation { NONE, AOZORA, BRACES }
 
+/** Which kind of writing a face is chosen for, in the order of the engine's STScript */
+enum class StoneScript { LATIN, JAPANESE, EMOJI }
+
 /**
  * How a label sets its text. Sizes in sp for the text and dp otherwise, as
  * Android measures them
@@ -50,6 +53,22 @@ data class StoneLabelStyle(
     val maxLineCount: Int = 0,
     val showsEllipsis: Boolean = false,
     /**
+     * The face the whole text is set in, by the PostScript name its font file
+     * carries, or null for the faces the engine picks itself.
+     *
+     * It goes at the head of every kind of writing, with the faces the engine
+     * picks itself behind it: one name is enough for a text of mixed writing,
+     * and a name this device has no font file for costs the text nothing but
+     * the face it asked for
+     */
+    val fontName: String? = null,
+    /**
+     * The faces each kind of writing is set in, most preferred first, where
+     * one name for the whole text will not do. It takes the place of
+     * [fontName] for the kinds of writing it names, and leaves the rest to it
+     */
+    val fontNames: Map<StoneScript, List<String>> = emptyMap(),
+    /**
      * Whether the text is set down until the whole of it fits the room it is
      * given, rather than losing what will not go in.
      *
@@ -64,6 +83,13 @@ data class StoneLabelStyle(
      */
     val minimumScaleFactor: Float = 0f,
 ) {
+    /** The faces one kind of writing is set in, as StoneNative is told them */
+    internal fun fontNames(script: StoneScript): Array<String> {
+        fontNames[script]?.let { return it.toTypedArray() }
+        val fontName = fontName
+        return if (fontName.isNullOrEmpty()) emptyArray() else arrayOf(fontName)
+    }
+
     /** As StoneNative.swift reads them, the font size in dp */
     internal fun ints(): IntArray = intArrayOf(
         direction.ordinal,

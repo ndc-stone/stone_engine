@@ -15,8 +15,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * The parts of a style the engine's own tests cannot reach: here, the setting
- * down of a text to fit the room it is given, which the JNI has to drive.
+ * The parts of a style the engine's own tests cannot reach: the face a text
+ * is set in, which the system has to find, and the setting down of a text to
+ * fit the room it is given.
  *
  * ./gradlew :stone-engine:connectedDebugAndroidTest
  */
@@ -35,6 +36,67 @@ class StoneLabelStyleTest {
     }
 
     private val horizontal = StoneLabelStyle(direction = StoneDirection.HORIZONTAL, fontSize = 16f, lineHeightScale = 1f)
+
+    /** The files the faces of the last layout came out of */
+    private fun fontFiles(handle: Long): List<String> =
+        StoneDisplayList(StoneNative.displayList(handle)).fontPaths.map { it.substringAfterLast('/') }
+
+    //--------------------------------------------------------------//
+    // Face
+    //--------------------------------------------------------------//
+
+    /** A face named by its PostScript name is the one the text is set in */
+    @Test
+    fun setsTheTextInTheFaceItIsNamed() = withHandle { handle ->
+        val style = horizontal.copy(fontName = "NotoSerif")
+        StoneNative.setProperties(handle, style.ints(), style.floats(16f))
+        for (script in StoneScript.entries) {
+            StoneNative.setFontNames(handle, style.fontNames(script), script.ordinal)
+        }
+        StoneNative.setText(handle, "Abc")
+        StoneNative.layout(handle, 1000f, 1000f)
+
+        val files = fontFiles(handle)
+        assertEquals("$files", listOf("NotoSerif-Regular.ttf"), files.distinct())
+    }
+
+    /**
+     * A face the device has no font file for leaves the text set in the
+     * engine's own faces: a name carried over from another device, or from
+     * another platform where the names differ, sets the text plainly rather
+     * than losing it
+     */
+    @Test
+    fun fallsBackWhereTheDeviceHasNoSuchFace() = withHandle { handle ->
+        val style = horizontal.copy(fontName = "NoSuchFace-Regular")
+        StoneNative.setProperties(handle, style.ints(), style.floats(16f))
+        for (script in StoneScript.entries) {
+            StoneNative.setFontNames(handle, style.fontNames(script), script.ordinal)
+        }
+        StoneNative.setText(handle, "Abc")
+        val size = StoneNative.layout(handle, 1000f, 1000f)
+
+        val files = fontFiles(handle)
+        assertEquals(3, StoneDisplayList(StoneNative.displayList(handle)).glyphCount)
+        assertTrue("$files", files.all { it.startsWith("Roboto") })
+        assertTrue("$size", size[0] > 0f)
+    }
+
+    /** An empty name leaves the text to the faces the engine picks itself */
+    @Test
+    fun comesBackToTheEnginesOwnFaces() = withHandle { handle ->
+        val named = horizontal.copy(fontName = "NotoSerif")
+        StoneNative.setProperties(handle, named.ints(), named.floats(16f))
+        StoneNative.setFontNames(handle, named.fontNames(StoneScript.LATIN), StoneScript.LATIN.ordinal)
+        StoneNative.setText(handle, "Abc")
+        StoneNative.layout(handle, 1000f, 1000f)
+        assertEquals(listOf("NotoSerif-Regular.ttf"), fontFiles(handle).distinct())
+
+        StoneNative.setFontNames(handle, horizontal.fontNames(StoneScript.LATIN), StoneScript.LATIN.ordinal)
+        StoneNative.layout(handle, 1000f, 1000f)
+        val files = fontFiles(handle)
+        assertTrue("$files", files.all { it.startsWith("Roboto") })
+    }
 
     //--------------------------------------------------------------//
     // Setting down to fit
