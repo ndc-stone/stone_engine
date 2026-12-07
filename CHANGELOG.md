@@ -4,13 +4,18 @@
 
 ### 追加
 
-- Androidの`StoneLabelStyle`に`adjustsFontSizeToFitWidth`・`minimumScaleFactor`を加えた。与えられた範囲に収まるまで文字を小さくする。iOSの`STLabel`が持っていて、Androidからは届かなかったもの
-- `STFontFitter`を追加した。収まる大きさを探す二分探索をコアに出したもの。iOSの`STLabel.adjust()`とAndroidのJNIが同じ1本を使う
-- Androidの`StoneLabelStyle`に`fontName`を加えた。本文を組む書体をPostScript名で指定する。すべての文字種の先頭に置かれ、エンジンが自前で選ぶ書体がその後ろに残るので、端末にその書体がなくても本文が消えることはない
+- Androidの`StoneLabelStyle`に、書体、縁取り、影、文字の縮小を加えた。iOSの`STLabel`が持っていて、Androidからは届かなかったもの
+  - `fontName`で、本文を組む書体をPostScript名で指定する。すべての文字種の先頭に置かれ、エンジンが自前で選ぶ書体がその後ろに残る。端末にその書体がなくても、本文が消えることはない
   - 文字種ごとに指定したいときは`fontNames`に`StoneScript`ごとの並びを渡す
-- Androidの`StoneLabelStyle`に`borderColor`・`borderWidth`を加えた。グリフの輪郭を縁取る。縁はグリフの外側に引かれるので、その分のパディングが要る
-- Androidの`StoneLabelStyle`に`shadow`（`StoneShadow`）を加えた。本文の影を落とす。縁取りがあるときは縁が影を落とすので、二重にはならない
+  - `borderColor`・`borderWidth`で、グリフの輪郭を縁取る。縁はグリフの外側に引かれるので、その分のパディングが要る
+  - `shadow`（`StoneShadow`）で、本文の影を落とす。縁取りがあるときは縁が影を落とすので、二重にはならない
+  - `adjustsFontSizeToFitWidth`・`minimumScaleFactor`で、与えられた範囲に収まるまで文字を小さくする
+- `STFontFitter`を追加した。収まる大きさを探す二分探索をコアに出したもの。iOSの`STLabel.adjust()`とAndroidのJNIが同じ1本を使う
 - JNIに`StoneNative.setFontNames(handle:names:script:)`を追加した
+
+### 修正
+
+- 収まる大きさの探索が、境界が試行した大きさとちょうど重なったとき、差が浮動小数の限界まで縮むまで繰り返していた。本文を50回以上組み直すことになる。差が十分に縮んだところで、収まると分かっている最大の大きさで組んで終えるようにした
 
 ## 0.8.0
 

@@ -38,6 +38,19 @@ public struct STFontFitter {
     /// apart: a twentieth, which is below what a reader would see
     static let tolerance: CGFloat = 0.05
 
+    /// How small a gap between the largest size known to fit and the
+    /// smallest known not to counts as no gap at all.
+    ///
+    /// Without it the search closes that gap by halves without ever landing
+    /// inside it, which it cannot do once the two are a float apart: a text
+    /// whose size falls exactly on one of the sizes tried would be laid out
+    /// some fifty times over rather than a handful.
+    ///
+    /// A hundredth of the size the text asks for, which is well inside the
+    /// twentieth the search already settles for, and under a fifth of a point
+    /// at the sizes text is read at
+    static let leastGap: CGFloat = 0.01
+
     /// Lays the text out at the size that fits.
     ///
     /// - Parameter layOut: lays the text out at the scale it is given, and
@@ -70,6 +83,14 @@ public struct STFontFitter {
             else {
                 scale = minScale + (scale - minScale) * 0.5
                 maxScale = prevScale
+            }
+
+            // Where the gap has closed and nothing in it fitted, the largest
+            // size that did is the answer: `minScale` is only ever a size the
+            // text was shown whole at, so the text is laid out at it and left
+            if !isAdjusted, scale - minScale < Self.leastGap {
+                _ = layOut(minScale)
+                return
             }
         }
     }

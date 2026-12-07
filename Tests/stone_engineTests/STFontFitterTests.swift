@@ -88,8 +88,20 @@ final class STFontFitterTests: XCTestCase {
     func testTriesAHandfulOfSizes() {
         for fitsUpTo in [CGFloat(0.55), 0.6, 0.72, 0.85, 0.95, 0.99] {
             let layouts = fit(minimumScaleFactor: 0.1, fitsUpTo: fitsUpTo)
-            XCTAssertLessThan(layouts.scales.count, 60, "tried \(layouts.scales.count) sizes for \(fitsUpTo)")
+            XCTAssertLessThan(layouts.scales.count, 20, "tried \(layouts.scales.count) sizes for \(fitsUpTo)")
         }
+    }
+
+    /**
+     A text whose size falls exactly on one of the sizes tried: the gap above
+     it closes without anything in it fitting, and the search stops there
+     rather than halving that gap until it runs out of floats
+     */
+    func testStopsWhereTheGapHasClosed() {
+        // 0.55 is the first size tried between a tenth and the whole
+        let layouts = fit(minimumScaleFactor: 0.1, fitsUpTo: 0.55)
+        XCTAssertLessThan(layouts.scales.count, 12, "tried \(layouts.scales.count) sizes")
+        XCTAssertEqual(layouts.last, 0.55, accuracy: 0.01)
     }
 
     /// Every size tried is one the text may be set at
