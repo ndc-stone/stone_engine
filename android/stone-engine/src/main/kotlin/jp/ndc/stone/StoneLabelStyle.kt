@@ -49,6 +49,20 @@ data class StoneLabelStyle(
     /** 0 for as many as there are */
     val maxLineCount: Int = 0,
     val showsEllipsis: Boolean = false,
+    /**
+     * Whether the text is set down until the whole of it fits the room it is
+     * given, rather than losing what will not go in.
+     *
+     * It is set down no further than [minimumScaleFactor], and where even
+     * that will not hold it, it is set there and shows as much as it can
+     */
+    val adjustsFontSizeToFitWidth: Boolean = false,
+    /**
+     * The smallest the text may be set down to, as a part of [fontSize].
+     * Nothing is set down at nought, whatever [adjustsFontSizeToFitWidth]
+     * says: half is as small as a reader will follow for most text
+     */
+    val minimumScaleFactor: Float = 0f,
 ) {
     /** As StoneNative.swift reads them, the font size in dp */
     internal fun ints(): IntArray = intArrayOf(
@@ -65,7 +79,9 @@ data class StoneLabelStyle(
         if (showsEllipsis) 1 else 0,
         textColor,
         linkColor,
+        if (adjustsFontSizeToFitWidth) 1 else 0,
     )
 
-    internal fun floats(fontSizeDp: Float): FloatArray = floatArrayOf(fontSizeDp, lineHeightScale, rubyFontScale)
+    internal fun floats(fontSizeDp: Float): FloatArray =
+        floatArrayOf(fontSizeDp, lineHeightScale, rubyFontScale, minimumScaleFactor)
 }

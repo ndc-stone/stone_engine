@@ -764,33 +764,9 @@ open class STLabel: STTiledView {
     }
     
     open func adjust() {
-        // Check max and min scale
-        guard minimumScaleFactor > 0 else { return }
-        var maxScale: CGFloat = 1
-        guard !adjustWithScale(maxScale) else { return }
-        var minScale = minimumScaleFactor
-        guard adjustWithScale(minScale) else { return }
-        
-        // Adjust scale
-        var prevScale = minScale
-        var scale = minScale + (maxScale - minScale) * 0.5
-        var isAdjusted = false
-        while abs(1.0 - prevScale / scale) > 0.05 || !isAdjusted {
-            // Set prev scale
-            prevScale = scale
-            
-            // Adjust with scale
-            isAdjusted = adjustWithScale(scale)
-            
-            // Decide next scale
-            if isAdjusted {
-                scale = scale + (maxScale - scale) * 0.5
-                minScale = prevScale
-            }
-            else {
-                scale = minScale + (scale - minScale) * 0.5
-                maxScale = prevScale
-            }
+        // Set the text down until it fits, laying it out at each size tried
+        STFontFitter(minimumScaleFactor: minimumScaleFactor).fit { scale in
+            adjustWithScale(scale)
         }
     }
     

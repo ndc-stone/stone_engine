@@ -42,6 +42,29 @@ final class Label {
         if !needsToParse, laidOutSize == size { return context.renderedSize }
 
         context.renderSize = size
+        context.adjustFontScale = 1
+
+        // For setting the text down until it fits the room it is given
+        if context.adjustsFontSizeToFitWidth {
+            STFontFitter(minimumScaleFactor: context.minimumScaleFactor).fit { scale in
+                context.adjustFontScale = scale
+                parseAndLayout()
+                return !context.isTruncated
+            }
+        }
+        // For setting it at the size it asks for
+        else {
+            parseAndLayout()
+        }
+
+        needsToParse = false
+        laidOutSize = size
+        displayList = nil
+        return context.renderedSize
+    }
+
+    /// Reads the content and lays it out at the scale the context stands at
+    private func parseAndLayout() {
         let parser = STParser(context: context)
         if let document = document {
             parser.parse(document: document)
@@ -53,11 +76,6 @@ final class Label {
             parser.parse(text: text)
         }
         STLayout(context: context).layout()
-
-        needsToParse = false
-        laidOutSize = size
-        displayList = nil
-        return context.renderedSize
     }
 }
 
@@ -122,8 +140,13 @@ public func StoneNative_setDocument(_ env: UnsafeMutablePointer<JNIEnv?>, _ cls:
 ///     ints    direction, punctuation mode, text align, direction align,
 ///             kinsoku, fixed width, single line, tate-chu-yoko,
 ///             ruby notation (0 none, 1 aozora, 2 braces), max line count,
-///             ellipsis, text colour, link colour (0 for the default)
-///     floats  font size, line height scale, ruby font scale
+///             ellipsis, text colour, link colour (0 for the default),
+///             shrink to fit
+///     floats  font size, line height scale, ruby font scale,
+///             minimum scale factor
+///
+/// The numbers past those a caller sends are left as they stand, so that a
+/// Kotlin layer older than this one still sets what it knows
 @_cdecl("Java_jp_ndc_stone_StoneNative_setProperties")
 public func StoneNative_setProperties(
     _ env: UnsafeMutablePointer<JNIEnv?>, _ cls: jclass, _ handle: jlong, _ jints: jintArray, _ jfloats: jfloatArray
@@ -158,6 +181,11 @@ public func StoneNative_setProperties(
     context.fontSize = CGFloat(floats[0])
     context.lineHeightScale = CGFloat(floats[1])
     context.rubyFontScale = CGFloat(floats[2])
+
+    // Setting the text down to fit the room it is given
+    if ints.count >= 14 { context.adjustsFontSizeToFitWidth = ints[13] != 0 }
+    if floats.count >= 4 { context.minimumScaleFactor = CGFloat(floats[3]) }
+
     label.needsToParse = true
 }
 

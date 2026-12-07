@@ -1,5 +1,12 @@
 # 変更履歴
 
+## 未リリース
+
+### 追加
+
+- Androidの`StoneLabelStyle`に`adjustsFontSizeToFitWidth`・`minimumScaleFactor`を加えた。与えられた範囲に収まるまで文字を小さくする。iOSの`STLabel`が持っていて、Androidからは届かなかったもの
+- `STFontFitter`を追加した。収まる大きさを探す二分探索をコアに出したもの。iOSの`STLabel.adjust()`とAndroidのJNIが同じ1本を使う
+
 ## 0.8.0
 
 ### 追加
