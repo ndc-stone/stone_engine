@@ -154,11 +154,30 @@ open class StoneLabelView @JvmOverloads constructor(
 
     private fun applyStyle() {
         val style = engineStyle(style)
-        StoneNative.setProperties(handle, style.ints(), style.floats(fontSizeDp))
+        setProperties(style)
         for (script in StoneScript.entries) {
             StoneNative.setFontNames(handle, style.fontNames(script), script.ordinal)
         }
     }
+
+    private fun setProperties(style: StoneLabelStyle) {
+        StoneNative.setProperties(handle, style.ints(), style.floats(fontSizeDp))
+    }
+
+    /**
+     * The style a measuring layout is made with: the text set at the head of
+     * the room it is offered, however it is to be set in the end.
+     *
+     * The engine lays a text out where the style says in the room it is told
+     * about, and what it hands back reaches from the edge of that room to the
+     * far side of the text. A text set in the middle of a room wider than it
+     * needs would therefore measure as half the room over, and the view would
+     * be given that much. Measured at the head of the room there is nothing in
+     * front of the text, so what comes back is the text itself; it is laid out
+     * again, as it is to be set, in the size this view then comes to
+     */
+    private val StoneLabelStyle.measuring: StoneLabelStyle
+        get() = copy(textAlign = StoneTextAlign.LEADING, directionAlign = StoneDirectionAlign.START)
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration?) {
         super.onConfigurationChanged(newConfig)
@@ -199,7 +218,13 @@ open class StoneLabelView @JvmOverloads constructor(
         fun available(spec: Int) =
             if (MeasureSpec.getMode(spec) == MeasureSpec.UNSPECIFIED) unbounded else MeasureSpec.getSize(spec)
 
+        val style = engineStyle(style)
+        val measuring = style.measuring
+        val isAligned = measuring != style
+        if (isAligned) setProperties(measuring)
         val rendered = layoutText(available(widthMeasureSpec), available(heightMeasureSpec))
+        if (isAligned) setProperties(style)
+
         val minimum = minimumTextSize(rendered[0], rendered[1])
         rendered[0] = maxOf(rendered[0], minimum[0])
         rendered[1] = maxOf(rendered[1], minimum[1])

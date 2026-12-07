@@ -131,6 +131,38 @@ class StoneLabelTest {
         assertEquals(height, view.measuredHeight)
     }
 
+    /** A label measures to its text, not to where its alignment puts it */
+    @Test
+    fun measuresToTheTextHoweverItIsSetInTheRoomOffered() = instrumentation.runOnMainSync {
+        val text = "あいうえお"
+        val em = dp(16f)
+
+        // Far more room across than the text takes, so a text set anywhere
+        // but at the head of it has room in front of it
+        val room = ceil(em * 20 * density).toInt()
+        val widths = StoneTextAlign.entries.map { textAlign ->
+            val view = StoneLabelView(context)
+            view.style = StoneLabelStyle(
+                direction = StoneDirection.HORIZONTAL,
+                fontSize = 16f,
+                lineHeightScale = 1f,
+                textAlign = textAlign,
+            )
+            view.text = text
+            view.measure(
+                MeasureSpec.makeMeasureSpec(room, MeasureSpec.AT_MOST),
+                MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED),
+            )
+            view.measuredWidth
+        }
+
+        // Five characters on their em, whichever way the text is set
+        val wanted = ceil(em * 5 * density).toDouble()
+        for ((textAlign, width) in StoneTextAlign.entries.zip(widths)) {
+            assertEquals("$textAlign", wanted, width.toDouble(), 1.0)
+        }
+    }
+
     /** A view set in the text is laid where the engine set it, at its size */
     @Test
     fun placesAttachmentViews() = instrumentation.runOnMainSync {
