@@ -8,6 +8,8 @@
 - `STFontFitter`を追加した。収まる大きさを探す二分探索をコアに出したもの。iOSの`STLabel.adjust()`とAndroidのJNIが同じ1本を使う
 - Androidの`StoneLabelStyle`に`fontName`を加えた。本文を組む書体をPostScript名で指定する。すべての文字種の先頭に置かれ、エンジンが自前で選ぶ書体がその後ろに残るので、端末にその書体がなくても本文が消えることはない
   - 文字種ごとに指定したいときは`fontNames`に`StoneScript`ごとの並びを渡す
+- Androidの`StoneLabelStyle`に`borderColor`・`borderWidth`を加えた。グリフの輪郭を縁取る。縁はグリフの外側に引かれるので、その分のパディングが要る
+- Androidの`StoneLabelStyle`に`shadow`（`StoneShadow`）を加えた。本文の影を落とす。縁取りがあるときは縁が影を落とすので、二重にはならない
 - JNIに`StoneNative.setFontNames(handle:names:script:)`を追加した
 
 ## 0.8.0

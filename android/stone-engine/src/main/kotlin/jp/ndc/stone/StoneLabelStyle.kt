@@ -69,6 +69,21 @@ data class StoneLabelStyle(
      */
     val fontNames: Map<StoneScript, List<String>> = emptyMap(),
     /**
+     * The colour stroked round the glyphs. Nothing is stroked where it is
+     * clear or [borderWidth] is nought
+     */
+    @ColorInt val borderColor: Int = Color.TRANSPARENT,
+    /**
+     * How far the border reaches outside the glyphs, in dp.
+     *
+     * The text is laid out as though there were none, and the border is
+     * stroked outside the shape the glyphs already have: a label is to be
+     * given this much padding, or the border is cut off at its edges
+     */
+    val borderWidth: Float = 0f,
+    /** What the text casts behind itself, or null for nothing */
+    val shadow: StoneShadow? = null,
+    /**
      * Whether the text is set down until the whole of it fits the room it is
      * given, rather than losing what will not go in.
      *
@@ -83,6 +98,10 @@ data class StoneLabelStyle(
      */
     val minimumScaleFactor: Float = 0f,
 ) {
+    /** What is drawn round and behind the glyphs, which the engine leaves to the view */
+    internal val decoration: StoneGlyphDecoration
+        get() = StoneGlyphDecoration(borderColor, borderWidth, shadow)
+
     /** The faces one kind of writing is set in, as StoneNative is told them */
     internal fun fontNames(script: StoneScript): Array<String> {
         fontNames[script]?.let { return it.toTypedArray() }

@@ -295,7 +295,7 @@ open class StoneLabelView @JvmOverloads constructor(
         clipDp.set(clipBounds)
         clipDp.inset(-1f, -1f)
 
-        list.draw(canvas, clipDp, imageProvider) {
+        list.draw(canvas, clipDp, imageProvider, style.decoration) {
             drawUnderText(it)
             drawPressedLink(it)
         }

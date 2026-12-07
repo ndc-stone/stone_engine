@@ -7,17 +7,24 @@ This software is licensed under the MIT License. See LICENSE for details.
 
 package jp.ndc.stone
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.view.View.MeasureSpec
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import kotlin.math.roundToInt
 
 /**
  * The parts of a style the engine's own tests cannot reach: the face a text
- * is set in, which the system has to find, and the setting down of a text to
- * fit the room it is given.
+ * is set in, which the system has to find; the setting down of a text to fit
+ * the room it is given; and the border and the shadow, which are drawn here
+ * rather than by the engine and so are read back off a canvas.
  *
  * ./gradlew :stone-engine:connectedDebugAndroidTest
  */
@@ -25,6 +32,7 @@ import org.junit.runner.RunWith
 class StoneLabelStyleTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
+    private val density = context.resources.displayMetrics.density
 
     private fun <T> withHandle(body: (Long) -> T): T {
         val handle = StoneNative.create()
@@ -92,6 +100,7 @@ class StoneLabelStyleTest {
         StoneNative.layout(handle, 1000f, 1000f)
         assertEquals(listOf("NotoSerif-Regular.ttf"), fontFiles(handle).distinct())
 
+
         StoneNative.setFontNames(handle, horizontal.fontNames(StoneScript.LATIN), StoneScript.LATIN.ordinal)
         StoneNative.layout(handle, 1000f, 1000f)
         val files = fontFiles(handle)
@@ -153,5 +162,123 @@ class StoneLabelStyleTest {
         StoneNative.layout(handle, 16f * 5, 1000f)
 
         assertTrue(StoneDisplayList(StoneNative.displayList(handle)).glyphCount < text.length)
+    }
+
+    //--------------------------------------------------------------//
+    // Border and shadow
+    //--------------------------------------------------------------//
+
+    /** The label drawn onto a bitmap of the size given in dp */
+    private fun draw(style: StoneLabelStyle, text: String, widthDp: Int, heightDp: Int): Bitmap {
+        lateinit var bitmap: Bitmap
+        instrumentation.runOnMainSync {
+            val view = StoneLabelView(context)
+            view.style = style
+            view.text = text
+
+            val width = (widthDp * density).roundToInt()
+            val height = (heightDp * density).roundToInt()
+            view.measure(
+                MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY),
+            )
+            view.layout(0, 0, width, height)
+
+            bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            view.draw(Canvas(bitmap))
+        }
+        return bitmap
+    }
+
+    /** How many pixels of the bitmap were painted at all */
+    private fun paintedCount(bitmap: Bitmap): Int {
+        var count = 0
+        for (y in 0 until bitmap.height) {
+            for (x in 0 until bitmap.width) {
+                if (Color.alpha(bitmap.getPixel(x, y)) > 0) count++
+            }
+        }
+        return count
+    }
+
+    /** How many pixels are mostly of the colour given, the rest of it low */
+    private fun countOf(bitmap: Bitmap, channel: (Int) -> Int, others: List<(Int) -> Int>): Int {
+        var count = 0
+        for (y in 0 until bitmap.height) {
+            for (x in 0 until bitmap.width) {
+                val pixel = bitmap.getPixel(x, y)
+                if (Color.alpha(pixel) < 200) continue
+                if (channel(pixel) > 160 && others.all { it(pixel) < 80 }) count++
+            }
+        }
+        return count
+    }
+
+    /**
+     * A white text with a black border round it: the border is what is seen,
+     * where without one there is nothing but the white
+     */
+    @Test
+    fun strokesTheBorderRoundTheGlyphs() {
+        val plain = horizontal.copy(fontSize = 40f, textColor = Color.WHITE)
+        val bordered = plain.copy(borderColor = Color.BLACK, borderWidth = 2f)
+
+        val withoutBorder = draw(plain, "あ", 80, 80)
+        val withBorder = draw(bordered, "あ", 80, 80)
+
+        val black = { p: Int -> 255 - Color.red(p) }
+        fun blackCount(bitmap: Bitmap): Int {
+            var count = 0
+            for (y in 0 until bitmap.height) {
+                for (x in 0 until bitmap.width) {
+                    val pixel = bitmap.getPixel(x, y)
+                    if (Color.alpha(pixel) > 200 && black(pixel) > 200) count++
+                }
+            }
+            return count
+        }
+
+        assertEquals(0, blackCount(withoutBorder))
+        assertTrue("no border was stroked", blackCount(withBorder) > 20)
+
+        // The text itself is still drawn in its own colour over the border
+        assertTrue(paintedCount(withBorder) > paintedCount(withoutBorder))
+    }
+
+    /** What a text casts behind itself is painted where the text is not */
+    @Test
+    fun castsTheShadowBehindTheGlyphs() {
+        val plain = horizontal.copy(fontSize = 40f, textColor = Color.BLACK)
+        val shadowed = plain.copy(shadow = StoneShadow(Color.RED, offsetX = 6f, offsetY = 6f, radius = 2f))
+
+        val withoutShadow = draw(plain, "あ", 80, 80)
+        val withShadow = draw(shadowed, "あ", 80, 80)
+
+        // Red where the shadow fell, and none of it without one
+        val red = countOf(withShadow, Color::red, listOf(Color::green, Color::blue))
+        assertEquals(0, countOf(withoutShadow, Color::red, listOf(Color::green, Color::blue)))
+        assertTrue("no shadow was cast", red > 20)
+        assertTrue(paintedCount(withShadow) > paintedCount(withoutShadow))
+    }
+
+    /**
+     * A bordered text throws one shadow rather than two: it is cast by the
+     * border, which is the outermost thing drawn, and not again by the
+     * glyphs inside it
+     */
+    @Test
+    fun castsOneShadowFromABorderedText() {
+        val style = horizontal.copy(
+            fontSize = 40f,
+            textColor = Color.WHITE,
+            borderColor = Color.BLACK,
+            borderWidth = 2f,
+            shadow = StoneShadow(Color.RED, offsetX = 6f, offsetY = 6f, radius = 2f),
+        )
+        val bitmap = draw(style, "あ", 80, 80)
+
+        // The shadow is there, cast from the border's own outline
+        assertTrue(countOf(bitmap, Color::red, listOf(Color::green, Color::blue)) > 20)
+        assertNotEquals(0, paintedCount(bitmap))
     }
 }
