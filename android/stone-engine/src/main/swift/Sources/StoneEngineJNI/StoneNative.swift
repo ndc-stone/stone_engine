@@ -42,6 +42,29 @@ final class Label {
         if !needsToParse, laidOutSize == size { return context.renderedSize }
 
         context.renderSize = size
+        context.adjustFontScale = 1
+
+        // For setting the text down until it fits the room it is given
+        if context.adjustsFontSizeToFitWidth {
+            STFontFitter(minimumScaleFactor: context.minimumScaleFactor).fit { scale in
+                context.adjustFontScale = scale
+                parseAndLayout()
+                return !context.isTruncated
+            }
+        }
+        // For setting it at the size it asks for
+        else {
+            parseAndLayout()
+        }
+
+        needsToParse = false
+        laidOutSize = size
+        displayList = nil
+        return context.renderedSize
+    }
+
+    /// Reads the content and lays it out at the scale the context stands at
+    private func parseAndLayout() {
         let parser = STParser(context: context)
         if let document = document {
             parser.parse(document: document)
@@ -53,11 +76,6 @@ final class Label {
             parser.parse(text: text)
         }
         STLayout(context: context).layout()
-
-        needsToParse = false
-        laidOutSize = size
-        displayList = nil
-        return context.renderedSize
     }
 }
 
@@ -122,8 +140,13 @@ public func StoneNative_setDocument(_ env: UnsafeMutablePointer<JNIEnv?>, _ cls:
 ///     ints    direction, punctuation mode, text align, direction align,
 ///             kinsoku, fixed width, single line, tate-chu-yoko,
 ///             ruby notation (0 none, 1 aozora, 2 braces), max line count,
-///             ellipsis, text colour, link colour (0 for the default)
-///     floats  font size, line height scale, ruby font scale
+///             ellipsis, text colour, link colour (0 for the default),
+///             shrink to fit
+///     floats  font size, line height scale, ruby font scale,
+///             minimum scale factor
+///
+/// The numbers past those a caller sends are left as they stand, so that a
+/// Kotlin layer older than this one still sets what it knows
 @_cdecl("Java_jp_ndc_stone_StoneNative_setProperties")
 public func StoneNative_setProperties(
     _ env: UnsafeMutablePointer<JNIEnv?>, _ cls: jclass, _ handle: jlong, _ jints: jintArray, _ jfloats: jfloatArray
@@ -158,6 +181,45 @@ public func StoneNative_setProperties(
     context.fontSize = CGFloat(floats[0])
     context.lineHeightScale = CGFloat(floats[1])
     context.rubyFontScale = CGFloat(floats[2])
+
+    // Setting the text down to fit the room it is given
+    if ints.count >= 14 { context.adjustsFontSizeToFitWidth = ints[13] != 0 }
+    if floats.count >= 4 { context.minimumScaleFactor = CGFloat(floats[3]) }
+
+    label.needsToParse = true
+}
+
+//--------------------------------------------------------------//
+// MARK: - Font
+//--------------------------------------------------------------//
+
+/// The faces one kind of writing is set in, most preferred first, by the
+/// PostScript name each font file carries.
+///
+/// The faces the engine picks itself are kept behind the ones given, so a
+/// name the device has no font file for — one carried over from another
+/// device, or from another platform, where the names differ — costs the
+/// text nothing but the face it asked for. A character none of the chain
+/// has is set in the face the system's matcher reaches for.
+///
+/// `script` is an STScript: 0 Latin, 1 Japanese, 2 emoji. An empty list
+/// leaves that writing to the engine's own faces alone
+@_cdecl("Java_jp_ndc_stone_StoneNative_setFontNames")
+public func StoneNative_setFontNames(
+    _ env: UnsafeMutablePointer<JNIEnv?>, _ cls: jclass, _ handle: jlong, _ jnames: jobjectArray, _ script: jint
+) {
+    let label = label(handle)
+    guard let script = STScript(rawValue: Int(script)) else { return }
+
+    let defaults = STFontManager.defaultFontNames(script: script)
+    let names = JNI(env: env).strings(jnames).filter { !$0.isEmpty && !defaults.contains($0) }
+    let fontNames = names + defaults
+
+    // Nothing to do where the faces are the ones already set: setFontNames
+    // throws the measured glyphs away, and a layout would follow
+    guard fontNames != label.context.fontManager.fontNames(script: script) else { return }
+
+    label.context.fontManager.setFontNames(fontNames, script: script)
     label.needsToParse = true
 }
 

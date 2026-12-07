@@ -155,6 +155,9 @@ open class StoneLabelView @JvmOverloads constructor(
     private fun applyStyle() {
         val style = engineStyle(style)
         StoneNative.setProperties(handle, style.ints(), style.floats(fontSizeDp))
+        for (script in StoneScript.entries) {
+            StoneNative.setFontNames(handle, style.fontNames(script), script.ordinal)
+        }
     }
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration?) {
@@ -292,7 +295,7 @@ open class StoneLabelView @JvmOverloads constructor(
         clipDp.set(clipBounds)
         clipDp.inset(-1f, -1f)
 
-        list.draw(canvas, clipDp, imageProvider) {
+        list.draw(canvas, clipDp, imageProvider, style.decoration) {
             drawUnderText(it)
             drawPressedLink(it)
         }

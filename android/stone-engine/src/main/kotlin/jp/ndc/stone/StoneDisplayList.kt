@@ -77,17 +77,38 @@ internal class StoneDisplayList(arrays: Array<Any?>) {
     private val markPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val markPath = Path()
     private val scratch = RectF()
+    private val glyphClip = RectF()
 
     /**
      * Draws what falls in [clip], in dp: the boxes, the colours under the
      * characters, [underGlyphs] (a link being pressed), the glyphs, the
      * images, and the lines and marks over the characters
      */
-    fun draw(canvas: Canvas, clip: RectF, imageProvider: ((String) -> Drawable?)?, underGlyphs: (Canvas) -> Unit) {
+    fun draw(
+        canvas: Canvas,
+        clip: RectF,
+        imageProvider: ((String) -> Drawable?)?,
+        decoration: StoneGlyphDecoration = StoneGlyphDecoration.none,
+        underGlyphs: (Canvas) -> Unit,
+    ) {
         drawFills(canvas, clip, layer = 0)
         drawFills(canvas, clip, layer = 1)
         underGlyphs(canvas)
-        drawGlyphs(canvas, clip)
+
+        // Every border goes down before any of the fills, so that a border
+        // never lands over the glyph beside its own. A glyph reaches as far as
+        // its border outside the bounds it was laid out in, so the part being
+        // drawn is widened by that much to decide what falls in it
+        val hasBorder = decoration.hasBorder
+        if (hasBorder) {
+            glyphClip.set(clip)
+            glyphClip.inset(-decoration.borderWidth, -decoration.borderWidth)
+            drawGlyphs(canvas, glyphClip, decoration.border())
+        }
+
+        // The glyphs themselves, casting the shadow where no border did: a
+        // bordered text throws one shadow rather than two
+        drawGlyphs(canvas, clip, decoration.fill(castsShadow = !hasBorder))
         drawImages(canvas, clip, imageProvider)
         drawFills(canvas, clip, layer = 2)
         drawMarks(canvas, clip)
@@ -103,7 +124,7 @@ internal class StoneDisplayList(arrays: Array<Any?>) {
         }
     }
 
-    private fun drawGlyphs(canvas: Canvas, clip: RectF) {
+    private fun drawGlyphs(canvas: Canvas, clip: RectF, pass: StoneGlyphPass) {
         for (run in fontPaths.indices) {
             val font = fonts[run] ?: continue
             val bounds = rect(runFloats, run, scratch, offset = 2, stride = 6)
@@ -113,9 +134,26 @@ internal class StoneDisplayList(arrays: Array<Any?>) {
             val count = runInts[run * 4 + 3]
             val start = runStarts[run]
             val boldWidth = runFloats[run * 6 + 1]
-            glyphPaint.color = runInts[run * 4 + 2]
+
+            // A glyph drawn from a colour bitmap (flag 2) has no outline to
+            // stroke, and drawn again here would only come out as itself over
+            // its own shadow
+            if (pass.isBorder && flags and 2 != 0) continue
+
+            glyphPaint.reset()
+            glyphPaint.isAntiAlias = true
+            glyphPaint.color = if (pass.isBorder) pass.borderColor else runInts[run * 4 + 2]
             glyphPaint.textSize = runFloats[run * 6]
-            if (boldWidth > 0) {
+            pass.shadow?.let { glyphPaint.setShadowLayer(it.radius, it.offsetX, it.offsetY, it.color) }
+            if (pass.isBorder) {
+                // A stroke sits on the outline, half of it either side, so it
+                // is drawn at twice the width and the fill covers the inner
+                // half. The outline of a bold glyph reaches as much further
+                glyphPaint.style = Paint.Style.STROKE
+                glyphPaint.strokeWidth = pass.borderWidth * 2 + boldWidth
+                glyphPaint.strokeJoin = Paint.Join.ROUND
+                glyphPaint.strokeCap = Paint.Cap.ROUND
+            } else if (boldWidth > 0) {
                 // A bold the face has no weight for: an outline of the same colour round each glyph
                 glyphPaint.style = Paint.Style.FILL_AND_STROKE
                 glyphPaint.strokeWidth = boldWidth
