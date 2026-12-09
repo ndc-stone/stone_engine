@@ -67,8 +67,9 @@ class StoneLabelTest {
         val files = list.fontPaths.map { it.substringAfterLast('/') }.toSet()
 
         assertTrue("$files", files.any { it.startsWith("Roboto") })
-        assertTrue("$files", files.any { it.startsWith("NotoSansCJK") })
-        assertTrue("$files", files.any { it.startsWith("NotoColorEmoji") })
+        // Noto's on AOSP, a maker's own on some devices: Samsung's SECCJK
+        assertTrue("$files", files.any { it.contains("CJK") })
+        assertTrue("$files", files.any { it.contains("ColorEmoji") })
         // Nothing fell to glyph 0, and the flag is joined into one
         assertEquals(5, list.glyphCount)
     }

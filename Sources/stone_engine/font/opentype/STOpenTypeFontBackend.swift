@@ -71,16 +71,33 @@ enum STOpenTypeFontBackend: STFontBackendProtocol {
     static var defaultScriptFontNames = STCoreTextFontBackend.defaultScriptFontNames
     static var fontNamesNeedToFlip = STCoreTextFontBackend.fontNamesNeedToFlip
     #else
-    static var defaultScriptFontNames: [STScript: [String]] = [
+    static var defaultScriptFontNames: [STScript: [String]] = systemScriptFontNames([
         .latin: ["Roboto-Regular"],
         .japanese: ["NotoSansCJKJP-Regular"],
         // Android 15 and later keep the flags in a face of their own
         .emoji: ["NotoColorEmoji", "NotoColorEmojiFlags"],
-    ]
+    ])
     static var fontNamesNeedToFlip = [
         "NotoColorEmoji",
         "NotoColorEmojiFlags",
+        // Samsung's, which its devices set an emoji in before Noto's
+        "SamsungColorEmoji",
     ]
+
+    /// The faces of AOSP, each the system does not have replaced by the one
+    /// it sets the script's sample in: a maker's device may set Japanese in
+    /// a face of its own, as Samsung's do in SECCJKjp-Regular
+    static func systemScriptFontNames(_ names: [STScript: [String]]) -> [STScript: [String]] {
+        guard let locator else { return names }
+        var resolved = names
+        for (script, sample) in [(STScript.latin, "A"), (.japanese, "あ")] {
+            guard let name = names[script]?.first, locator.path(forFontNamed: name) == nil,
+                  let system = locator.fallbackFontName(for: sample, near: name)
+            else { continue }
+            resolved[script] = [system]
+        }
+        return resolved
+    }
     #endif
 
     static func makeFont(name: String, size: CGFloat, isClockwise: Bool) -> Font {
