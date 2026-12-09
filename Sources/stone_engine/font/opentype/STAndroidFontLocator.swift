@@ -89,6 +89,31 @@ final class STAndroidFontLocator: STFontLocator {
             readNames(at: path)
             if let found = pathsByName[name] { return found }
         }
+
+        // A file the system has but does not list: Samsung's keep AOSP's
+        // Noto Sans CJK in it while they set Japanese in a face of their own
+        return unlistedPath(forFontNamed: name)
+    }
+
+    /// Where the fonts the system lists and those it does not are kept
+    static let fontDirectory = "/system/fonts"
+
+    /// The file of the directory with the face named, looked for in those
+    /// whose name the face's family starts with, as NotoSansCJK-Regular.ttc
+    /// is NotoSansCJKJP-Regular's
+    private func unlistedPath(forFontNamed name: String) -> String? {
+        let family = name.split(separator: "-").first.map(String.init) ?? name
+        guard !family.isEmpty,
+              let files = try? FileManager.default.contentsOfDirectory(atPath: Self.fontDirectory)
+        else { return nil }
+        for file in files.sorted() {
+            let stem = file.split(separator: "-").first.map(String.init) ?? file
+            guard file.hasSuffix(".ttf") || file.hasSuffix(".otf") || file.hasSuffix(".ttc"),
+                  !stem.isEmpty, family.hasPrefix(stem.split(separator: ".").first.map(String.init) ?? stem)
+            else { continue }
+            readNames(at: Self.fontDirectory + "/" + file)
+            if let found = pathsByName[name] { return found }
+        }
         return nil
     }
 
