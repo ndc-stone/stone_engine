@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>stone_engine on the web</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 24px; color: #222; }
+  h2 { font-size: 15px; margin: 24px 0 8px; }
+  canvas { border: 1px solid #ccc; display: block; }
+  canvas:focus { outline: 2px solid #0a5cff; outline-offset: 2px; }
+  #stats, #editorStats { font: 12px ui-monospace, monospace; color: #555; white-space: pre; margin-top: 6px; }
+  .note { font-size: 13px; color: #555; }
+</style>
+</head>
+<body>
+<h2>表示（縦組み・ルビ）</h2>
+<canvas id="label"></canvas>
+<div id="stats">読み込み中…</div>
+
+<h2>編集</h2>
+<canvas id="editor"></canvas>
+<div id="editorStats"></div>
+<p id="editorNote" class="note"></p>
+
+<script type="module">
+import { StoneEngine, setUpCanvas } from './stone.js'
+import { StoneEditor } from './editor.js'
+
+const stats = document.getElementById('stats')
+const t0 = performance.now()
+const engine = await StoneEngine.load('stone_engine.wasm')
+const t1 = performance.now()
+const roboto = await engine.registerFont('fonts/Roboto-Regular.ttf', 'Roboto-Regular.ttf')
+const noto = await engine.registerFont('fonts/NotoSansCJK-Regular.ttc', 'NotoSansCJK-Regular.ttc')
+const t2 = performance.now()
+
+// A label, set vertically with ruby
+const label = engine.createLabel()
+label.setProperties({ vertical: true, fontSize: 20, lineHeightScale: 1.75, ruby: 'aozora' })
+label.setText('吾輩《わがはい》は猫である。名前はまだ無い。\nどこで生れたかとんと見当《けんとう》がつかぬ。何でも薄暗いじめじめした所でニャーニャー泣いていた事だけは記憶している。「Swift 6.4」で組んで、ブラウザのCanvasに描いた。')
+const width = 520, height = 360
+const t3 = performance.now()
+label.layout(width, height)
+const list = label.displayList()
+const t4 = performance.now()
+const ctx = setUpCanvas(document.getElementById('label'), width, height)
+const glyphs = label.draw(ctx, list)
+const t5 = performance.now()
+// Drawn again, the outlines made already
+ctx.clearRect(0, 0, width, height)
+label.draw(ctx, list)
+const t6 = performance.now()
+
+const ms = (a, b) => `${(b - a).toFixed(1)} ms`
+stats.textContent = [
+  `wasm の読み込みと初期化: ${ms(t0, t1)}`,
+  `書体の読み込み: ${ms(t1, t2)} (Roboto ${(roboto / 1e6).toFixed(1)} MB, Noto Sans CJK ${(noto / 1e6).toFixed(1)} MB)`,
+  `組版（初回、表示リスト込み）: ${ms(t3, t4)}`,
+  `描画（初回、${glyphs} グリフのアウトライン作成込み）: ${ms(t4, t5)}`,
+  `描画（2回目）: ${ms(t5, t6)}`,
+].join('\n')
+
+// An editor, reached by a textarea unless ?input=editcontext asks for
+// EditContext: through EditContext Chrome does not tell the input method the
+// text runs down, and on macOS its window opens over the line
+const note = document.getElementById('editorNote')
+const asked = new URLSearchParams(location.search).get('input')
+const input = asked === 'editcontext' && 'EditContext' in window ? 'editcontext' : 'textarea'
+const editorStats = document.getElementById('editorStats')
+const editor = new StoneEditor(document.getElementById('editor'), engine.createLabel(), {
+  width: 520, height: 280, fontSize: 20, lineHeightScale: 1.75, vertical: true, input,
+  text: 'ここをクリックして、日本語を入力してください。',
+})
+editor.onRender = ({ layoutMillis, totalMillis }) => {
+  editorStats.textContent = `入力: ${input} / 組版 ${layoutMillis.toFixed(1)} ms / 描画まで ${totalMillis.toFixed(1)} ms / ${editor.text.length} 文字`
+}
+editor.render()
+note.innerHTML = input === 'textarea'
+  ? '隠した textarea で入力しています。<a href="?input=editcontext">EditContext で試す</a>'
+  : 'EditContext で入力しています。<a href="?input=textarea">隠した textarea で試す</a>'
+window.editor = editor
+window.engine = engine
+window.label = label
+</script>
+</body>
+</html>
