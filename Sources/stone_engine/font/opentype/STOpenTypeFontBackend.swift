@@ -60,6 +60,8 @@ enum STOpenTypeFontBackend: STFontBackendProtocol {
     static var locator: STFontLocator? = STCoreTextFontLocator()
     #elseif os(Android)
     static var locator: STFontLocator? = STAndroidFontLocator()
+    #elseif os(WASI)
+    static var locator: STFontLocator? = STMemoryFontLocator()
     #else
     static var locator: STFontLocator?
     #endif
