@@ -603,11 +603,15 @@ final class STParagraphLayouter {
             }
 
             // The frame is as wide as the line's em box, whatever size the
-            // glyph is set at - see layoutRunLrTb()
+            // glyph is set at - see layoutRunLrTb(). The digits set side by
+            // side across the column take their own advances, as the next of
+            // them is put past this one's frame (goNextChar) and the whole
+            // is centred by their advances (STLayout.applyTateChuYokoTbRl)
+            let takesAdvance = currentRun.fontScale == 1 || context.isTateChuYoko(run: currentRun)
             currentRun.frame = .init(
                 x: x,
                 y: y,
-                width: currentRun.fontScale == 1 ? currentRun.advance.width : context.adjustFontSize,
+                width: takesAdvance ? currentRun.advance.width : context.adjustFontSize,
                 height: height)
         }
 
