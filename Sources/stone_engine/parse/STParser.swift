@@ -450,12 +450,14 @@ public class STParser {
                 charScalars[index] = Self.multiScalar
             }
 
-            // Decide the font
+            // Decide the font, in the face the character's style asks for
+            // where it asks for one
             if char.isNewline {
                 charFontIds[index] = prevFontId
             }
             else {
-                charFontIds[index] = context.fontManager.fontId(char: char)
+                let fontName = charStyleIds.isEmpty ? nil : flat.styles[charStyleIds[index]].fontName
+                charFontIds[index] = context.fontManager.fontId(char: char, fontName: fontName)
                 prevFontId = charFontIds[index]
             }
         }

@@ -100,6 +100,10 @@ enum STOpenTypeFontBackend: STFontBackendProtocol {
     }
     #endif
 
+    static func hasFont(named name: String) -> Bool {
+        registry.face(named: name) != nil
+    }
+
     static func makeFont(name: String, size: CGFloat, isClockwise: Bool) -> Font {
         Font(face: registry.face(named: name), size: size, isClockwise: isClockwise)
     }

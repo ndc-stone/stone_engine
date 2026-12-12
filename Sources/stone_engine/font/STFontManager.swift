@@ -26,6 +26,21 @@ open class STFontManager {
     private var scriptFontNames: [STScript: [String]] = STFontBackend.defaultScriptFontNames
     private var possibleFontNames = [String]()
     private var possibleScripts = [STScript]()
+
+    // How many of the font IDs are the scripts' own faces. The faces styles
+    // ask for come after them, so that the IDs of the scripts' faces stay as
+    // they are however many of those are added, and a character no style
+    // asks a face for is never set in one of them
+    private var scriptFontCount = 0
+
+    // The faces styles ask for (STStyle.fontName), each as the script it sets,
+    // in the order they were first asked for, and their font IDs
+    struct StyleFontKey: Hashable {
+        let fontName: String
+        let script: STScript
+    }
+    private var styleFonts = [StyleFontKey]()
+    private var styleFontIds = [StyleFontKey: Int]()
     
     // Font scale. An emoji glyph fills its whole em box, where a Japanese glyph
     // only inks about 83% of it, so emoji set at the text size touch each other
@@ -87,6 +102,11 @@ open class STFontManager {
         }
     }
 
+    struct StyleCharKey: Hashable {
+        let char: Character
+        let fontName: String
+    }
+
     // Whether a single glyph of a flipping font is drawn from a colour bitmap
     struct GlyphFlipKey: Hashable {
         let fontId: Int
@@ -95,6 +115,8 @@ open class STFontManager {
 
     // Caches (per-instance: fontId is an index into this instance's possibleFontNames)
     private var charToFontId = [Character: Int]()
+    private var styleCharToFontId = [StyleCharKey: Int]()
+    private var isFontAvailable = [String: Bool]()
     private var fontCache = [FontCacheKey: STPlatformFont]()
     private var glyphMetricsCache = [GlyphMetricsKey: GlyphMetrics]()
     private var glyphFlipCache = [GlyphFlipKey: Bool]()
@@ -184,17 +206,88 @@ extension STFontManager {
     }
 
     private func fontIdSearchOrder(script: STScript?) -> [Int] {
-        // List the script's own font IDs first, the remaining ones after
+        // List the script's own font IDs first, the remaining ones after. The
+        // faces styles ask for are not among them: those are for the
+        // characters the styles are laid over, and no others
         var fontIds = [Int]()
-        fontIds.reserveCapacity(possibleScripts.count)
-        for fontId in 0 ..< possibleScripts.count where possibleScripts[fontId] == script {
+        fontIds.reserveCapacity(scriptFontCount)
+        for fontId in 0 ..< scriptFontCount where possibleScripts[fontId] == script {
             fontIds.append(fontId)
         }
-        for fontId in 0 ..< possibleScripts.count where possibleScripts[fontId] != script {
+        for fontId in 0 ..< scriptFontCount where possibleScripts[fontId] != script {
             fontIds.append(fontId)
         }
 
         return fontIds
+    }
+
+    /// The font ID of a character set in a style that asks for a face of its
+    /// own (`STStyle.fontName`).
+    ///
+    /// The face the style asks for, where the platform has it and it has a
+    /// glyph for the character; otherwise the face the character is set in
+    /// without the style. The face is set as the script the character would
+    /// be set in without it, so it is as large, and turned in vertical text
+    /// as, the characters of that script. An emoji keeps its own face, and so
+    /// does a character of more than one scalar, which is shaped as a whole
+    func fontId(char: Character, fontName: String?) -> Int {
+        // The face without the style
+        let fontId = fontId(char: char)
+        guard let fontName else { return fontId }
+
+        // Check cache
+        let key = StyleCharKey(char: char, fontName: fontName)
+        if let styleFontId = styleCharToFontId[key] {
+            return styleFontId
+        }
+
+        // Decide font ID and cache it
+        var styleFontId = fontId
+        let script = possibleScripts[fontId]
+        if script != .emoji,
+           char.unicodeScalars.count == 1,
+           let scalar = char.unicodeScalars.first,
+           isAvailable(fontName: fontName) {
+            let font = STFontBackend.makeFont(name: fontName, size: 17, isClockwise: false)
+            let units = utf16Units(string: String(scalar))
+            var glyphs = [STGlyph](repeating: 0, count: units.count)
+            if STFontBackend.glyphs(for: units, in: font, into: &glyphs), glyphs[0] > 0 {
+                styleFontId = self.styleFontId(fontName: fontName, script: script)
+            }
+        }
+        styleCharToFontId[key] = styleFontId
+
+        return styleFontId
+    }
+
+    /// The font ID of a face a style asks for, set as a script, added after
+    /// the faces there are the first time it is asked for
+    private func styleFontId(fontName: String, script: STScript) -> Int {
+        let key = StyleFontKey(fontName: fontName, script: script)
+        if let fontId = styleFontIds[key] {
+            return fontId
+        }
+
+        let fontId = possibleFontNames.count
+        possibleFontNames.append(fontName)
+        possibleScripts.append(script)
+        styleFonts.append(key)
+        styleFontIds[key] = fontId
+
+        return fontId
+    }
+
+    /// Whether the platform has a face of the name. A face it does not have
+    /// is made all the same, out of some other face, and would be set in
+    /// that one's glyphs
+    private func isAvailable(fontName: String) -> Bool {
+        if let isAvailable = isFontAvailable[fontName] {
+            return isAvailable
+        }
+        let isAvailable = STFontBackend.hasFont(named: fontName)
+        isFontAvailable[fontName] = isAvailable
+
+        return isAvailable
     }
 
     func fontId(fontName: String) -> Int? {
@@ -492,6 +585,16 @@ extension STFontManager {
                 possibleScripts.append(script)
             }
         }
+        scriptFontCount = possibleFontNames.count
+
+        // The faces styles asked for come after, in the order they were asked
+        // for, so that their IDs stay as they were while the scripts' faces do
+        styleFontIds = [:]
+        for (index, key) in styleFonts.enumerated() {
+            possibleFontNames.append(key.fontName)
+            possibleScripts.append(key.script)
+            styleFontIds[key] = scriptFontCount + index
+        }
         self.possibleFontNames = possibleFontNames
         self.possibleScripts = possibleScripts
 
@@ -510,6 +613,7 @@ extension STFontManager {
         cacheConfigSignature = signature
         configurationVersion += 1
         charToFontId = [:]
+        styleCharToFontId = [:]
         fontCache = [:]
         glyphMetricsCache = [:]
         glyphFlipCache = [:]

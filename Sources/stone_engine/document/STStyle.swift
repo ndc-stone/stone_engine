@@ -23,11 +23,13 @@ import FoundationEssentials
 /// smaller size, the marks set beside a word for emphasis — rather than to
 /// everything a font can be asked for. A style is resolved into one of a few
 /// fonts the text already has, so that the text keeps the measure and the
-/// grid it is set on.
+/// grid it is set on. The one way out is `fontName`, a face of its own for a
+/// word set apart — a letter in italic, say.
 ///
 /// The text is taken apart into runs with these, and the runs know which
-/// they were given. A size, and a place above or below the line, are taken
-/// into the layout; the rest is drawn over the layout and leaves it as it is
+/// they were given. A size, a place above or below the line, and a face are
+/// taken into the layout; the rest is drawn over the layout and leaves it as
+/// it is
 public struct STStyle: Hashable {
     /// The colour of the glyphs
     public var color: STColor?
@@ -60,6 +62,17 @@ public struct STStyle: Hashable {
     /// The marks set beside each character for emphasis
     public var emphasisMark: STEmphasisMark?
 
+    /// The face the characters are set in, by its PostScript name — an italic
+    /// for a letter that stands for a number, say: `TimesNewRomanPS-ItalicMT`.
+    ///
+    /// A character the face has no glyph for, and every character where the
+    /// platform has no face of that name, is set as it would be without it.
+    /// The face takes the place of the one the character's script is set in,
+    /// and is set as that script is: at its scale, and upright or on its
+    /// side in vertical text as the script is. Its own widths are taken, so
+    /// the line may come out longer or shorter than in the script's face
+    public var fontName: String?
+
     public init(
         color: STColor? = nil,
         isBold: Bool? = nil,
@@ -67,7 +80,8 @@ public struct STStyle: Hashable {
         verticalPosition: STVerticalPosition? = nil,
         backgroundColor: STColor? = nil,
         lineDecoration: STLineDecoration? = nil,
-        emphasisMark: STEmphasisMark? = nil
+        emphasisMark: STEmphasisMark? = nil,
+        fontName: String? = nil
     ) {
         self.color = color
         self.isBold = isBold
@@ -76,6 +90,7 @@ public struct STStyle: Hashable {
         self.backgroundColor = backgroundColor
         self.lineDecoration = lineDecoration
         self.emphasisMark = emphasisMark
+        self.fontName = fontName
     }
 
     /// The style that says nothing, which is what text is set in until it is
@@ -95,7 +110,8 @@ public struct STStyle: Hashable {
             verticalPosition: other.verticalPosition ?? verticalPosition,
             backgroundColor: other.backgroundColor ?? backgroundColor,
             lineDecoration: other.lineDecoration ?? lineDecoration,
-            emphasisMark: other.emphasisMark ?? emphasisMark
+            emphasisMark: other.emphasisMark ?? emphasisMark,
+            fontName: other.fontName ?? fontName
         )
     }
 }

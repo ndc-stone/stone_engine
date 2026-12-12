@@ -61,6 +61,8 @@ data class StoneStyle(
     @ColorInt val backgroundColor: Int? = null,
     val lineDecoration: StoneLineDecoration? = null,
     val emphasisMark: StoneEmphasisMark? = null,
+    /** The face the characters are set in, by its PostScript name. A character it has no glyph for keeps its own */
+    val fontName: String? = null,
 )
 
 enum class StoneVerticalPosition { NORMAL, SUPERSCRIPT, SUBSCRIPT }
@@ -410,6 +412,7 @@ private fun StringBuilder.appendInline(inline: StoneInline) {
                 "color" to s.color, "bold" to s.isBold, "scale" to s.fontScale,
                 "position" to s.verticalPosition?.ordinal, "background" to s.backgroundColor,
                 "line" to s.lineDecoration?.ordinal, "mark" to s.emphasisMark?.ordinal,
+                "font" to s.fontName,
             )
             append(",\"in\":")
             appendInlines(inline.inlines)

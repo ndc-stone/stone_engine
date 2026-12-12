@@ -34,6 +34,13 @@ enum STCoreTextFontBackend: STFontBackendProtocol {
         return CTFontCreateWithName(name as CFString, size, &transform)
     }
 
+    static func hasFont(named name: String) -> Bool {
+        // CoreText makes a face of any name, out of a face it has where it
+        // has none of that name, and says which it made
+        let font = CTFontCreateWithName(name as CFString, 1, nil)
+        return CTFontCopyPostScriptName(font) as String == name
+    }
+
     @inline(__always)
     @discardableResult
     static func glyphs(for units: [UInt16], in font: CTFont, into glyphs: inout [STGlyph]) -> Bool {

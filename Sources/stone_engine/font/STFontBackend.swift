@@ -36,6 +36,10 @@ protocol STFontBackendProtocol {
     /// the text is drawn top down and have to be turned over
     static var fontNamesNeedToFlip: [String] { get }
 
+    /// Whether the platform has a face of the name given, by its PostScript
+    /// name. One it does not have may still be made, out of another face
+    static func hasFont(named name: String) -> Bool
+
     /// The face of the name given at the size given.
     ///
     /// Its glyphs are measured top down: the top of a glyph's ink is above
