@@ -63,6 +63,8 @@ data class StoneStyle(
     val emphasisMark: StoneEmphasisMark? = null,
     /** The face the characters are set in, by its PostScript name. A character it has no glyph for keeps its own */
     val fontName: String? = null,
+    /** A face for each script, by PostScript name: the script's face where it has one here, fontName where not */
+    val fontNames: Map<StoneScript, String>? = null,
 )
 
 enum class StoneVerticalPosition { NORMAL, SUPERSCRIPT, SUBSCRIPT }
@@ -413,6 +415,8 @@ private fun StringBuilder.appendInline(inline: StoneInline) {
                 "position" to s.verticalPosition?.ordinal, "background" to s.backgroundColor,
                 "line" to s.lineDecoration?.ordinal, "mark" to s.emphasisMark?.ordinal,
                 "font" to s.fontName,
+                "fontLatin" to s.fontNames?.get(StoneScript.LATIN),
+                "fontJapanese" to s.fontNames?.get(StoneScript.JAPANESE),
             )
             append(",\"in\":")
             appendInlines(inline.inlines)

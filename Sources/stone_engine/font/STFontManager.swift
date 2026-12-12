@@ -221,6 +221,17 @@ extension STFontManager {
         return fontIds
     }
 
+    /// The font ID of a character set in a style, in the face the style asks
+    /// for the script the character is set as (`STStyle.fontName(script:)`),
+    /// as `fontId(char:fontName:)` gives it
+    func fontId(char: Character, style: STStyle) -> Int {
+        // The face without the style, and the script it sets
+        let fontId = fontId(char: char)
+        guard style.hasFontName else { return fontId }
+
+        return self.fontId(char: char, fontName: style.fontName(script: possibleScripts[fontId]))
+    }
+
     /// The font ID of a character set in a style that asks for a face of its
     /// own (`STStyle.fontName`).
     ///

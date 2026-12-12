@@ -7,6 +7,7 @@ STStyle.fontName で、スタイルを掛けた文字だけを別の書体で組
   - グリフが無い文字や、プラットフォームに無い書体は、指定が無いときと同じ書体で組まれる
   - 指定の書体は、その文字が本来属す文字種として組まれる（倍率、縦組みでの倒し方）
   - スタイルを掛けていない文字は、指定の書体にフォールバックしない
+  - fontNames で文字種ごとに書体を指定でき、無い文字種は fontName に従う
 */
 
 import XCTest
@@ -95,6 +96,63 @@ final class STStyleFontNameTests: STEngineTestCase {
         context.fontManager.refresh()
         XCTAssertEqual(context.fontManager.fontId(char: "θ"), before)
         XCTAssertEqual(context.fontManager.fontName(fontId: context.fontManager.fontId(char: "θ", fontName: Self.italic)), Self.italic)
+    }
+
+    private static let latinBold = "HelveticaNeue-Bold"
+    private static let japaneseBold = "HiraginoSans-W6"
+    private static let bold: [STScript: String] = [.latin: latinBold, .japanese: japaneseBold]
+
+    /// 文字種ごとの書体で、欧文と和文が別の書体で組まれること。
+    func testFaceForEachScript() throws {
+        try XCTSkipUnless(STFontBackend.hasFont(named: Self.latinBold) && STFontBackend.hasFont(named: Self.japaneseBold), "書体が無い")
+
+        // ラテン、日本語、和文の約物（…）、どの文字種にも属さない θ
+        let context = layout(document("x", styled: "xあ…θ", style: STStyle(fontNames: Self.bold), "x"))
+        let runs = context.runs
+
+        XCTAssertEqual(fontName(context, runs[1]), Self.latinBold, "欧文が欧文の書体で組まれていない")
+        XCTAssertEqual(fontName(context, runs[2]), Self.japaneseBold, "和文が和文の書体で組まれていない")
+        XCTAssertEqual(fontName(context, runs[3]), Self.japaneseBold, "… が和文の書体で組まれていない")
+        XCTAssertEqual(
+            context.fontManager.script(fontId: runs[4].fontId),
+            context.fontManager.script(fontId: context.fontManager.fontId(char: "θ")),
+            "θ が、指定の無いときと違う文字種で組まれた"
+        )
+        XCTAssertNotEqual(fontName(context, runs[0]), Self.latinBold, "スタイルの外の文字が指定の書体で組まれた")
+    }
+
+    /// fontNames に無い文字種は fontName の書体で組まれること。
+    func testFontNameCoversScriptsWithoutAFace() throws {
+        try XCTSkipUnless(STFontBackend.hasFont(named: Self.latinBold) && STFontBackend.hasFont(named: Self.japaneseBold), "書体が無い")
+
+        let style = STStyle(fontName: Self.japaneseBold, fontNames: [.latin: Self.latinBold])
+        let context = layout(document("", styled: "xあ", style: style, ""))
+
+        XCTAssertEqual(fontName(context, context.runs[0]), Self.latinBold)
+        XCTAssertEqual(fontName(context, context.runs[1]), Self.japaneseBold)
+    }
+
+    /// 重ねたスタイルの書体の決まり方。
+    func testFacesOfNestedStyles() {
+        let bold = STStyle(fontNames: [.latin: "LB", .japanese: "JB"])
+
+        // 内側の fontName は、外側の文字種ごとの書体をすべて置き換える
+        let italic = bold.applying(STStyle(fontName: "I"))
+        XCTAssertEqual(italic.fontName(script: .latin), "I")
+        XCTAssertEqual(italic.fontName(script: .japanese), "I")
+
+        // 内側の fontNames は、それが指定する文字種だけを置き換える
+        let latin = bold.applying(STStyle(fontNames: [.latin: "L"]))
+        XCTAssertEqual(latin.fontName(script: .latin), "L")
+        XCTAssertEqual(latin.fontName(script: .japanese), "JB")
+
+        // 外側の fontName は、内側の fontNames が指定しない文字種に残る
+        let mixed = STStyle(fontName: "A").applying(STStyle(fontNames: [.latin: "L"]))
+        XCTAssertEqual(mixed.fontName(script: .latin), "L")
+        XCTAssertEqual(mixed.fontName(script: .japanese), "A")
+
+        // 書体を言わないスタイルは、外側の書体をそのまま残す
+        XCTAssertEqual(bold.applying(STStyle(color: .red)).fontNames, bold.fontNames)
     }
 
     /// 内側のスタイルの書体が優先されること。
