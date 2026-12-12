@@ -456,8 +456,8 @@ public class STParser {
                 charFontIds[index] = prevFontId
             }
             else {
-                let fontName = charStyleIds.isEmpty ? nil : flat.styles[charStyleIds[index]].fontName
-                charFontIds[index] = context.fontManager.fontId(char: char, fontName: fontName)
+                let style = charStyleIds.isEmpty ? STStyle.plain : flat.styles[charStyleIds[index]]
+                charFontIds[index] = context.fontManager.fontId(char: char, style: style)
                 prevFontId = charFontIds[index]
             }
         }

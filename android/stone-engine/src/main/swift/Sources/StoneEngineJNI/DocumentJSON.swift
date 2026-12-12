@@ -212,6 +212,15 @@ private struct StyleDTO: Decodable {
     var line: Int?
     var mark: Int?
     var font: String?
+    var fontLatin: String?
+    var fontJapanese: String?
+
+    var fontNames: [STScript: String]? {
+        var fontNames = [STScript: String]()
+        fontNames[.latin] = fontLatin
+        fontNames[.japanese] = fontJapanese
+        return fontNames.isEmpty ? nil : fontNames
+    }
 
     var style: STStyle {
         STStyle(
@@ -222,7 +231,8 @@ private struct StyleDTO: Decodable {
             backgroundColor: DocumentJSON.color(background),
             lineDecoration: line.flatMap(STLineDecoration.init(rawValue:)),
             emphasisMark: mark.flatMap(STEmphasisMark.init(rawValue:)),
-            fontName: font
+            fontName: font,
+            fontNames: fontNames
         )
     }
 }
