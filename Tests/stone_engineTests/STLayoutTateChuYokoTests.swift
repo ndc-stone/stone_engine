@@ -129,6 +129,29 @@ final class STLayoutTateChuYokoTests: STEngineTestCase {
         )
     }
 
+    /// 小さく組んだ（fontScale < 1）縦中横も、2 桁が隣り合って行の中央に
+    /// 収まること。以前は 1 桁目の枠が 1 字ぶんの幅になり、2 桁目が 1 字
+    /// ぶん右へ（行の外へ）押し出されていた。
+    func testScaledTateChuYokoStaysInTheLine() {
+        let context = vContext()
+        let document = STDocument(blocks: [.paragraph(STParagraph([.span(STStyle(fontScale: 0.9), [.text("第12章")])]))])
+        STParser(context: context).parse(document: document)
+        STLayout(context: context).layout()
+
+        guard let digits = token(context, text: "12") else { return XCTFail("トークン '12' が見つからない") }
+        let one = context.runs[digits.range.lowerBound]
+        let two = context.runs[digits.range.lowerBound + 1]
+        let kanji = context.runs[digits.range.lowerBound - 1]
+
+        // 隣り合って並ぶ
+        XCTAssertEqual(two.frame.minX, one.frame.maxX, accuracy: 0.001, "2 桁が隣り合っていない")
+
+        // 行の中に収まり、中央に寄る
+        XCTAssertGreaterThanOrEqual(one.frame.minX, kanji.frame.minX - 0.5, "縦中横が行の左にはみ出した")
+        XCTAssertLessThanOrEqual(two.frame.maxX, kanji.frame.maxX + 0.5, "縦中横が行の右にはみ出した")
+        XCTAssertEqual((one.frame.minX + two.frame.maxX) * 0.5, kanji.frame.midX, accuracy: 0.5, "縦中横が行の中央に寄っていない")
+    }
+
     /// 縦中横にならない数字（3 桁）は 1 文字ずつ倒され、縦に積まれること。
     func testThreeDigitsAreRotatedAndStacked() {
         let context = layout("第345章", into: vContext())
