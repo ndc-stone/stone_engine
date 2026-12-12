@@ -212,11 +212,11 @@ public class STParser {
             // Substitute vertical forms for Japanese characters
             if isVertical {
                 let fontName = fontManager.fontName(fontId: fontId)
-                for k in 0 ..< count {
-                    guard let scalar = Unicode.Scalar(charScalars[indices[k]]), scalar.script == .japanese else { continue }
-                    let vertGlyph = STTextVerticalSubstitutionGlyphWithGlyph(fontName: fontName, glyph: glyphs[k])
-                    if vertGlyph != 0 { glyphs[k] = vertGlyph }
+                let japanese = (0 ..< count).filter { k in
+                    guard let scalar = Unicode.Scalar(charScalars[indices[k]]) else { return false }
+                    return scalar.script == .japanese
                 }
+                STTextSubstitutionGlyph.substituteVerticalGlyphs(fontName: fontName, glyphs: &glyphs, at: japanese)
             }
 
             // Store back and cache
