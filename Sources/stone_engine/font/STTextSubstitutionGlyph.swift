@@ -62,7 +62,15 @@ struct FeatureTag {
     static let vrt2 = createTag("v", "r", "t", "2")
 }
 
+// The vertical forms of the glyphs of each font, looked up in its GSUB table
+// once and kept for the process.
+//
+// The tables and the GSUB table being read are shared by every context, so
+// they are only touched under `lock`: contexts laid out on different threads
+// at once would otherwise read a table while another thread is still making
+// it, or read a GSUB table another thread has just let go of
 class STTextSubstitutionGlyph {
+    private static let lock = STLock()
     private static let vertBufferCount = 16
     private static var vertNumber = 0
     private static var vertFontNames: [String] = Array(repeating: "", count: vertBufferCount)
@@ -70,6 +78,22 @@ class STTextSubstitutionGlyph {
 
     private static var prevFontName: String?
     private static var gsubTable: Data?
+
+    // Forgets every table, as if no font had been looked up yet (for tests)
+    static func removeAllTables() {
+        lock.withLock { removeAllTablesLocked() }
+    }
+
+    private static func removeAllTablesLocked() {
+        for i in 0 ..< vertNumber {
+            vertGlyphs[i]?.deallocate()
+            vertGlyphs[i] = nil
+            vertFontNames[i] = ""
+        }
+        vertNumber = 0
+        prevFontName = nil
+        gsubTable = nil
+    }
 
     static func printTag(_ value: Int) {
         print("\(Character(UnicodeScalar(value >> 24)!))\(Character(UnicodeScalar((value & 0x00FF0000) >> 16)!))\(Character(UnicodeScalar((value & 0x0000FF00) >> 8)!))\(Character(UnicodeScalar(value & 0x000000FF)!))")
@@ -433,6 +457,51 @@ class STTextSubstitutionGlyph {
     }
 
     public static func verticalSubstitutionGlyphWithGlyph(fontName: String, glyph: STGlyph) -> STGlyph {
+        lock.withLock { verticalSubstitutionGlyphLocked(fontName: fontName, glyph: glyph) }
+    }
+
+    // Replaces the glyphs at `indices` with their vertical forms, where the
+    // font has one.
+    //
+    // Nearly every glyph has been looked up before, so the table is first
+    // read under the read lock, which threads share; only the glyphs not in
+    // it yet are looked up in the GSUB table, under the write lock
+    static func substituteVerticalGlyphs(fontName: String, glyphs: inout [STGlyph], at indices: [Int]) {
+        guard !indices.isEmpty else { return }
+
+        // Read what is known
+        var unknown = [Int]()
+        lock.withReadLock {
+            guard let glyphTable = glyphTable(fontName: fontName) else {
+                unknown = indices
+                return
+            }
+            for k in indices {
+                let vertGlyph = glyphTable[Int(glyphs[k])]
+                if vertGlyph == 65535 { unknown.append(k) }
+                else if vertGlyph != 0 { glyphs[k] = vertGlyph }
+            }
+        }
+        guard !unknown.isEmpty else { return }
+
+        // Look up the rest
+        lock.withLock {
+            for k in unknown {
+                let vertGlyph = verticalSubstitutionGlyphLocked(fontName: fontName, glyph: glyphs[k])
+                if vertGlyph != 0 { glyphs[k] = vertGlyph }
+            }
+        }
+    }
+
+    // The table of a font, if it has been made
+    private static func glyphTable(fontName: String) -> UnsafeMutablePointer<STGlyph>? {
+        for i in 0 ..< vertNumber where vertFontNames[i] == fontName {
+            return vertGlyphs[i]
+        }
+        return nil
+    }
+
+    private static func verticalSubstitutionGlyphLocked(fontName: String, glyph: STGlyph) -> STGlyph {
         // Find buffer index. Not finding the font has to answer past the end
         // of what is registered: left at zero, a font with no table of its own
         // is handed the first font's, and a glyph ID stands for a different
