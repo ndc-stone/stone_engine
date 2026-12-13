@@ -300,6 +300,7 @@ private struct TableStyleDTO: Decodable {
     var columns: [Double]?
     var columnAligns: [Int]?
     var fillsWidth: Bool?
+    var minimumColumnLength: Double?
     var cellPadding: Double?
     var cellPaddingBefore: Int?
     var cellPaddingAfter: Int?
@@ -323,6 +324,7 @@ private struct TableStyleDTO: Decodable {
         return STTableStyle(
             columns: columns,
             fillsWidth: fillsWidth ?? false,
+            minimumColumnLength: minimumColumnLength.map { CGFloat($0) },
             cellPadding: CGFloat(cellPadding ?? 0.5),
             cellPaddingBefore: cellPaddingBefore ?? 0,
             cellPaddingAfter: cellPaddingAfter ?? 0,

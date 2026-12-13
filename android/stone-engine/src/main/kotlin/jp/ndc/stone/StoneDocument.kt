@@ -141,6 +141,8 @@ data class StoneTableColumn(val width: StoneColumnWidth = StoneColumnWidth.Auto,
 data class StoneTableStyle(
     val columns: List<StoneTableColumn> = emptyList(),
     val fillsWidth: Boolean = false,
+    /** Ems a column is long at the least, where a line of its cells is; null for no least */
+    val minimumColumnLength: kotlin.Float? = null,
     val cellPadding: kotlin.Float = 0.5f,
     val cellPaddingBefore: Int = 0,
     val cellPaddingAfter: Int = 0,
@@ -380,7 +382,8 @@ private fun StringBuilder.appendBlock(block: StoneBlock) {
                     }
                 },
                 "columnAligns" to s.columns.map { it.textAlign?.ordinal ?: -1 },
-                "fillsWidth" to s.fillsWidth, "cellPadding" to s.cellPadding,
+                "fillsWidth" to s.fillsWidth, "minimumColumnLength" to s.minimumColumnLength,
+                "cellPadding" to s.cellPadding,
                 "cellPaddingBefore" to s.cellPaddingBefore, "cellPaddingAfter" to s.cellPaddingAfter,
                 "spaceBefore" to s.spaceBefore, "spaceAfter" to s.spaceAfter,
                 "border" to s.borderColor, "noBorder" to !s.hasBorder, "borderWidth" to s.borderWidth,

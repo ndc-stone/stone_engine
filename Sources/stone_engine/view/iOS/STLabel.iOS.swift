@@ -189,6 +189,61 @@ open class STLabel: STTiledView {
         STDecorations.drawHighlight(context.rects(of: link), color: linkHighlightColor.cgColor, in: cgContext)
     }
 
+    /// What is done with a table that is tapped away from the links in it.
+    ///
+    /// Tables answer to nothing until this is set: a touch on one goes to
+    /// whatever is behind the label, as a touch on any other text does. Nor
+    /// do they in a label that text is being edited in. A link in a table
+    /// is still followed as a link, where links answer
+    open var tableAction: ((STTableTap) -> Void)? {
+        didSet {
+            if tableAction == nil { finishTrackingTable(follow: false) }
+        }
+    }
+
+    /// The colour laid over a table while it is being pressed
+    open var tableHighlightColor: UIColor = UIColor.systemGray.withAlphaComponent(0.15)
+
+    /// The table a touch began on, and the one being pressed, which is that
+    /// table while the finger stays on it and nothing once it has left
+    private var trackingTable: STTableTap?
+    private var pressedTable: STTableTap? {
+        didSet {
+            guard oldValue?.tableIndex != pressedTable?.tableIndex else { return }
+            setNeedsDisplay()
+        }
+    }
+
+    /// The table a touch at a point is on, where tables answer to anything
+    private func actionableTable(at point: CGPoint) -> STTableTap? {
+        guard tableAction != nil, textInput == nil else { return nil }
+        return context.table(at: point)
+    }
+
+    /// Whether a point is still on the table being tapped, a little way off
+    /// it counting as well
+    private func isOnTrackingTable(_ point: CGPoint) -> Bool {
+        guard let table = trackingTable else { return false }
+        let tolerance = linkHitTolerance * 2
+        return table.box.rect.insetBy(dx: -tolerance, dy: -tolerance).contains(point)
+    }
+
+    /// Tells of the table being pressed, where it is still being pressed
+    private func finishTrackingTable(follow: Bool) {
+        let table = pressedTable
+        trackingTable = nil
+        pressedTable = nil
+        if follow, let table = table {
+            tableAction?(table)
+        }
+    }
+
+    /// Lays the highlight over the table being pressed
+    private func drawPressedTable(in cgContext: CGContext?) {
+        guard let cgContext = cgContext, let table = pressedTable else { return }
+        STDecorations.drawHighlight([table.box.rect], color: tableHighlightColor.cgColor, in: cgContext)
+    }
+
     open override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         // On a link, it is followed
         if let touch = touches.first, let link = actionableLink(at: touch.location(in: self)) {
@@ -196,10 +251,20 @@ open class STLabel: STTiledView {
             pressedLink = link
             return
         }
+        // Elsewhere on a table, it is told of
+        if let touch = touches.first, let table = actionableTable(at: touch.location(in: self)) {
+            trackingTable = table
+            pressedTable = table
+            return
+        }
         super.touchesBegan(touches, with: event)
     }
 
     open override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if let table = trackingTable, let touch = touches.first {
+            pressedTable = isOnTrackingTable(touch.location(in: self)) ? table : nil
+            return
+        }
         guard let link = trackingLink, let touch = touches.first else {
             super.touchesMoved(touches, with: event)
             return
@@ -208,6 +273,10 @@ open class STLabel: STTiledView {
     }
 
     open override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if trackingTable != nil {
+            finishTrackingTable(follow: true)
+            return
+        }
         guard trackingLink != nil else {
             super.touchesEnded(touches, with: event)
             return
@@ -216,6 +285,10 @@ open class STLabel: STTiledView {
     }
 
     open override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if trackingTable != nil {
+            finishTrackingTable(follow: false)
+            return
+        }
         guard trackingLink != nil else {
             super.touchesCancelled(touches, with: event)
             return
@@ -1405,6 +1478,7 @@ open class STLabel: STTiledView {
             drawDecorations.drawBackgrounds(in: cgContext, dirtyRect: decorationRect, isShown: isShown)
         }
         drawPressedLink(in: pressedLink == nil ? nil : UIGraphicsGetCurrentContext())
+        drawPressedTable(in: pressedTable == nil ? nil : UIGraphicsGetCurrentContext())
         drawSelectedArea(dirtyRect)
         drawMarkedArea(dirtyRect)
         drawGlyphs(dirtyRect)

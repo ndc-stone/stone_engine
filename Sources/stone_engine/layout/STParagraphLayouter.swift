@@ -643,6 +643,12 @@ final class STParagraphLayouter {
     // MARK: - Char and line
     //--------------------------------------------------------------//
 
+    /// How far past the end of the room a character may come and still be
+    /// in the line. The lengths are added one character at a time, and a
+    /// line exactly as long as the room, as a table column made as long as
+    /// its text is, comes out a hair longer
+    static let fitTolerance: CGFloat = 0.001
+
     private func goNextLine() {
         // Process kinsoku
         processNotEndingAndStarting()
@@ -716,7 +722,7 @@ final class STParagraphLayouter {
 
             // Check with token advance
             if tokenId != nextTokenId {
-                if inline + context.advance(token: context.tokens[nextTokenId]) > room.end {
+                if inline + context.advance(token: context.tokens[nextTokenId]) > room.end + Self.fitTolerance {
                     // Go next line
                     goNextLine()
                 }
@@ -725,7 +731,7 @@ final class STParagraphLayouter {
             // em box rather than by its advance
             else {
                 let nextLength = isVertical ? context.adjustFontSize * nextRun.fontScale : nextRun.advance.width
-                if inline + nextLength > room.end {
+                if inline + nextLength > room.end + Self.fitTolerance {
                     // Go next line
                     goNextLine()
                 }

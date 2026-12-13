@@ -151,6 +151,46 @@ final class STTableLayoutTests: STEngineTestCase {
         XCTAssertEqual(fraction.tableBoxes[0].cells[0].rect.width, 150, accuracy: 0.01)
     }
 
+    func testColumnAsLongAsItsTextKeepsItOnOneLine() {
+        // 列の幅は中身の長さちょうど。字の幅を足していく誤差で、最後の字が
+        // 次の行に送られない
+        let context = makeContext(direction: .lrTb, fontSize: 14.7, renderSize: CGSize(width: 455.7, height: 1000))
+        context.lineHeightScale = 1.5
+        STParser(context: context).parse(document: STDocument {
+            STTable {
+                STTableRow { "ma"; "mya"; "（ja）" }
+                STTableRow { "a"; "b"; "c" }
+            }
+        })
+        STLayout(context: context).layout()
+        for text in ["ma", "mya", "（ja）"] {
+            let start = context.runChars.firstIndex(of: text.first!)!
+            let runs = context.runs[start ..< start + text.count]
+            XCTAssertEqual(Set(runs.map(\.line)).count, 1, "\(text) は 1 行に入る")
+        }
+    }
+
+    func testMinimumColumnLength() {
+        // 長い列が狭い幅に収まらないときは、幅に収まるように縮む（3 字と余白）
+        let row = STTableRow { "一二三四五六"; "一二三四五六"; "七" }
+        let squeezed = layout(STDocument { STTable { row } })
+        XCTAssertEqual(squeezed.tableBoxes[0].cells[0].rect.width, fontSize * 4, accuracy: 0.01)
+        XCTAssertEqual(squeezed.tableBoxes[0].rect.width, 200, accuracy: 0.01)
+
+        // 最低の長さがあれば、その長さより縮まない。表は幅をはみ出す
+        let kept = layout(STDocument {
+            STTable(style: STTableStyle(minimumColumnLength: 4)) { row }
+        })
+        let cells = kept.tableBoxes[0].cells
+        XCTAssertEqual(cells[0].rect.width, fontSize * 5, accuracy: 0.01)
+        XCTAssertEqual(cells[1].rect.width, fontSize * 5, accuracy: 0.01)
+        XCTAssertEqual(cells[2].rect.width, fontSize * 2, accuracy: 0.01, "それより短い列は中身の幅のまま")
+        XCTAssertEqual(kept.tableBoxes[0].rect.width, fontSize * 12, accuracy: 0.01)
+        XCTAssertGreaterThan(kept.tableBoxes[0].rect.width, 200)
+        XCTAssertEqual(run(kept, "四").frame.minY, run(kept, "一").frame.minY, accuracy: 0.01, "4 字は 1 行に入る")
+        XCTAssertGreaterThan(run(kept, "五").frame.minY, run(kept, "一").frame.minY, "5 字目から次の行")
+    }
+
     func testColumnAlignment() {
         let context = layout(STDocument {
             STTable(style: STTableStyle(columns: [STTableColumn(width: .fixed(5), textAlign: .center)])) {
