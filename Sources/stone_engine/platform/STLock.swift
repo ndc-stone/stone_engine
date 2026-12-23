@@ -22,7 +22,14 @@ import Glibc
 // reach the same process-wide cache, and that cache is kept behind one of
 // these: any number of threads may read it at once, and one at a time may
 // change it. It is a pthread lock on every platform, as Foundation's locks
-// are not in FoundationEssentials
+// are not in FoundationEssentials. WebAssembly runs the engine on one thread,
+// and has no threads to lock against
+#if os(WASI)
+final class STLock: @unchecked Sendable {
+    func withReadLock<Result>(_ body: () throws -> Result) rethrows -> Result { try body() }
+    func withLock<Result>(_ body: () throws -> Result) rethrows -> Result { try body() }
+}
+#else
 final class STLock: @unchecked Sendable {
     private let rwlock: UnsafeMutablePointer<pthread_rwlock_t>
 
@@ -52,3 +59,4 @@ final class STLock: @unchecked Sendable {
         return try body()
     }
 }
+#endif
