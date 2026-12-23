@@ -52,12 +52,12 @@ private func label(_ handle: Int32) -> Label? { labels[handle] }
 /// What the last call returned that is not a number
 private var result = [UInt8]()
 
-private func setResult(_ string: String) -> Int32 {
+func setResult(_ string: String) -> Int32 {
     result = Array(string.utf8)
     return Int32(result.count)
 }
 
-private func string(_ pointer: UnsafeRawPointer?, _ length: Int32) -> String {
+func string(_ pointer: UnsafeRawPointer?, _ length: Int32) -> String {
     guard let pointer, length > 0 else { return "" }
     return String(decoding: UnsafeRawBufferPointer(start: pointer, count: Int(length)), as: UTF8.self)
 }
@@ -156,6 +156,17 @@ public func stone_set_properties(_ handle: Int32, _ direction: Int32, _ fontSize
     case 2: context.rubyNotation = .braces
     default: context.rubyNotation = .none
     }
+    label.needsToParse = true
+}
+
+/// How the lines are set besides: align (0 leading, 1 justify), and whether
+/// every character is given the same width
+@_expose(wasm, "stone_set_options")
+@_cdecl("stone_set_options")
+public func stone_set_options(_ handle: Int32, _ align: Int32, _ isFixedWidth: Int32) {
+    guard let label = label(handle) else { return }
+    label.context.textAlign = align == 1 ? .justify : .leading
+    label.context.isFixedWidth = isFixedWidth != 0
     label.needsToParse = true
 }
 
