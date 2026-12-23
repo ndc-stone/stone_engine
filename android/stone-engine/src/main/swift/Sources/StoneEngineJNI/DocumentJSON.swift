@@ -211,6 +211,16 @@ private struct StyleDTO: Decodable {
     var background: Int?
     var line: Int?
     var mark: Int?
+    var font: String?
+    var fontLatin: String?
+    var fontJapanese: String?
+
+    var fontNames: [STScript: String]? {
+        var fontNames = [STScript: String]()
+        fontNames[.latin] = fontLatin
+        fontNames[.japanese] = fontJapanese
+        return fontNames.isEmpty ? nil : fontNames
+    }
 
     var style: STStyle {
         STStyle(
@@ -220,7 +230,9 @@ private struct StyleDTO: Decodable {
             verticalPosition: position.flatMap(STVerticalPosition.init(rawValue:)),
             backgroundColor: DocumentJSON.color(background),
             lineDecoration: line.flatMap(STLineDecoration.init(rawValue:)),
-            emphasisMark: mark.flatMap(STEmphasisMark.init(rawValue:))
+            emphasisMark: mark.flatMap(STEmphasisMark.init(rawValue:)),
+            fontName: font,
+            fontNames: fontNames
         )
     }
 }
@@ -288,6 +300,7 @@ private struct TableStyleDTO: Decodable {
     var columns: [Double]?
     var columnAligns: [Int]?
     var fillsWidth: Bool?
+    var minimumColumnLength: Double?
     var cellPadding: Double?
     var cellPaddingBefore: Int?
     var cellPaddingAfter: Int?
@@ -311,6 +324,7 @@ private struct TableStyleDTO: Decodable {
         return STTableStyle(
             columns: columns,
             fillsWidth: fillsWidth ?? false,
+            minimumColumnLength: minimumColumnLength.map { CGFloat($0) },
             cellPadding: CGFloat(cellPadding ?? 0.5),
             cellPaddingBefore: cellPaddingBefore ?? 0,
             cellPaddingAfter: cellPaddingAfter ?? 0,

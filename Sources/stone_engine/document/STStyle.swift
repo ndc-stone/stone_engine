@@ -23,11 +23,14 @@ import FoundationEssentials
 /// smaller size, the marks set beside a word for emphasis — rather than to
 /// everything a font can be asked for. A style is resolved into one of a few
 /// fonts the text already has, so that the text keeps the measure and the
-/// grid it is set on.
+/// grid it is set on. The one way out is `fontName` and `fontNames`, a face
+/// of its own for a word set apart — a letter in italic, say, or a bold face
+/// for the Latin letters of a word and another for its Japanese.
 ///
 /// The text is taken apart into runs with these, and the runs know which
-/// they were given. A size, and a place above or below the line, are taken
-/// into the layout; the rest is drawn over the layout and leaves it as it is
+/// they were given. A size, a place above or below the line, and a face are
+/// taken into the layout; the rest is drawn over the layout and leaves it as
+/// it is
 public struct STStyle: Hashable {
     /// The colour of the glyphs
     public var color: STColor?
@@ -60,6 +63,31 @@ public struct STStyle: Hashable {
     /// The marks set beside each character for emphasis
     public var emphasisMark: STEmphasisMark?
 
+    /// The face the characters are set in, by its PostScript name — an italic
+    /// for a letter that stands for a number, say: `TimesNewRomanPS-ItalicMT`.
+    ///
+    /// A character the face has no glyph for, and every character where the
+    /// platform has no face of that name, is set as it would be without it.
+    /// The face takes the place of the one the character's script is set in,
+    /// and is set as that script is: at its scale, and upright or on its
+    /// side in vertical text as the script is. Its own widths are taken, so
+    /// the line may come out longer or shorter than in the script's face
+    public var fontName: String?
+
+    /// The faces the characters are set in, one for each script, by their
+    /// PostScript names — a bold Latin face for the Latin letters and a bold
+    /// Japanese face for the rest: `[.latin: "HelveticaNeue-Bold", .japanese:
+    /// "HiraginoSans-W6"]`.
+    ///
+    /// A character is given the face of the script it would be set as
+    /// without the style, which is the script the engine sets it in: '…'
+    /// and '―' are Japanese, and a letter no script claims (a Greek one, say)
+    /// is the script of the face it is found in. Where the script has no
+    /// face here, the character is given `fontName`. Otherwise as `fontName`
+    /// is: a character the face has no glyph for is set as it would be
+    /// without it, and an emoji keeps its own face, so `.emoji` is not asked
+    public var fontNames: [STScript: String]?
+
     public init(
         color: STColor? = nil,
         isBold: Bool? = nil,
@@ -67,7 +95,9 @@ public struct STStyle: Hashable {
         verticalPosition: STVerticalPosition? = nil,
         backgroundColor: STColor? = nil,
         lineDecoration: STLineDecoration? = nil,
-        emphasisMark: STEmphasisMark? = nil
+        emphasisMark: STEmphasisMark? = nil,
+        fontName: String? = nil,
+        fontNames: [STScript: String]? = nil
     ) {
         self.color = color
         self.isBold = isBold
@@ -76,6 +106,8 @@ public struct STStyle: Hashable {
         self.backgroundColor = backgroundColor
         self.lineDecoration = lineDecoration
         self.emphasisMark = emphasisMark
+        self.fontName = fontName
+        self.fontNames = fontNames
     }
 
     /// The style that says nothing, which is what text is set in until it is
@@ -86,17 +118,44 @@ public struct STStyle: Hashable {
     public var isPlain: Bool { self == .plain }
 
     /// This style with another laid over it: what the other says, and what
-    /// this one says where the other is silent
+    /// this one says where the other is silent.
+    ///
+    /// The faces are said for each script. A `fontName` of the other says it
+    /// for every script, so it takes the place of all the faces of this one;
+    /// its `fontNames` take the place of this one's for the scripts they name
     public func applying(_ other: STStyle) -> STStyle {
-        STStyle(
+        let fontName: String?
+        let fontNames: [STScript: String]?
+        if let otherFontName = other.fontName {
+            fontName = otherFontName
+            fontNames = other.fontNames
+        }
+        else {
+            fontName = self.fontName
+            fontNames = self.fontNames.map { $0.merging(other.fontNames ?? [:]) { _, new in new } } ?? other.fontNames
+        }
+        return STStyle(
             color: other.color ?? color,
             isBold: other.isBold ?? isBold,
             fontScale: other.fontScale ?? fontScale,
             verticalPosition: other.verticalPosition ?? verticalPosition,
             backgroundColor: other.backgroundColor ?? backgroundColor,
             lineDecoration: other.lineDecoration ?? lineDecoration,
-            emphasisMark: other.emphasisMark ?? emphasisMark
+            emphasisMark: other.emphasisMark ?? emphasisMark,
+            fontName: fontName,
+            fontNames: fontNames
         )
+    }
+
+    /// The face a character of the script is set in: the one `fontNames`
+    /// gives the script, or `fontName` where it gives none
+    public func fontName(script: STScript) -> String? {
+        fontNames?[script] ?? fontName
+    }
+
+    /// Whether the style asks for a face of its own for any character
+    var hasFontName: Bool {
+        fontName != nil || !(fontNames?.isEmpty ?? true)
     }
 }
 

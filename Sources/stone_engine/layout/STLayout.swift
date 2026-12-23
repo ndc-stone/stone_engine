@@ -578,7 +578,8 @@ public class STLayout {
     /// A column of a width of its own has it. The rest share what is left:
     /// each is as wide as its widest line where they all fit, and where they
     /// do not, as wide as its longest word and as much more as there is room
-    /// for, shared out by how much more each would take
+    /// for, shared out by how much more each would take. A column kept from
+    /// being shorter than a length may take more than the room
     private func columnBoundaries(of tableId: Int, from start: CGFloat, to end: CGFloat) -> [CGFloat] {
         let table = context.tables[tableId]
         let style = table.style
@@ -606,6 +607,15 @@ public class STLayout {
             for column in columns {
                 if minShort > 0 { mins[column] += minShort / share }
                 if maxShort > 0 { maxes[column] += maxShort / share }
+            }
+        }
+
+        // A column is kept from being shorter than the length asked of it, or
+        // than its longest line where that is shorter, however little room
+        // there is
+        if let length = style.minimumColumnLength {
+            for column in 0 ..< count {
+                mins[column] = max(mins[column], min(length * em + padding, maxes[column]))
             }
         }
 
@@ -712,6 +722,7 @@ public class STLayout {
                 ))
             }
             boxes.append(STTableBox(
+                tableIndex: pending.tableId,
                 rect: rect(
                     blockStart: pending.rowTops[0] - gap * 0.5,
                     blockEnd: pending.rowTops[rows] - gap * 0.5,

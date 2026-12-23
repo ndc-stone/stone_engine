@@ -603,11 +603,15 @@ final class STParagraphLayouter {
             }
 
             // The frame is as wide as the line's em box, whatever size the
-            // glyph is set at - see layoutRunLrTb()
+            // glyph is set at - see layoutRunLrTb(). The digits set side by
+            // side across the column take their own advances, as the next of
+            // them is put past this one's frame (goNextChar) and the whole
+            // is centred by their advances (STLayout.applyTateChuYokoTbRl)
+            let takesAdvance = currentRun.fontScale == 1 || context.isTateChuYoko(run: currentRun)
             currentRun.frame = .init(
                 x: x,
                 y: y,
-                width: currentRun.fontScale == 1 ? currentRun.advance.width : context.adjustFontSize,
+                width: takesAdvance ? currentRun.advance.width : context.adjustFontSize,
                 height: height)
         }
 
@@ -638,6 +642,12 @@ final class STParagraphLayouter {
     //--------------------------------------------------------------//
     // MARK: - Char and line
     //--------------------------------------------------------------//
+
+    /// How far past the end of the room a character may come and still be
+    /// in the line. The lengths are added one character at a time, and a
+    /// line exactly as long as the room, as a table column made as long as
+    /// its text is, comes out a hair longer
+    static let fitTolerance: CGFloat = 0.001
 
     private func goNextLine() {
         // Process kinsoku
@@ -712,7 +722,7 @@ final class STParagraphLayouter {
 
             // Check with token advance
             if tokenId != nextTokenId {
-                if inline + context.advance(token: context.tokens[nextTokenId]) > room.end {
+                if inline + context.advance(token: context.tokens[nextTokenId]) > room.end + Self.fitTolerance {
                     // Go next line
                     goNextLine()
                 }
@@ -721,7 +731,7 @@ final class STParagraphLayouter {
             // em box rather than by its advance
             else {
                 let nextLength = isVertical ? context.adjustFontSize * nextRun.fontScale : nextRun.advance.width
-                if inline + nextLength > room.end {
+                if inline + nextLength > room.end + Self.fitTolerance {
                     // Go next line
                     goNextLine()
                 }

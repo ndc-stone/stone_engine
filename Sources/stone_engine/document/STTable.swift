@@ -148,6 +148,13 @@ public struct STTableStyle: Hashable {
     /// room. Otherwise the table is no wider than they make it
     public var fillsWidth: Bool
 
+    /// How long, in ems, a column as wide as it asks is at the least, where
+    /// a line of its cells is as long. A column whose lines are all shorter
+    /// is as long as the longest. The columns may then be wider than the
+    /// room, and the table runs past it. Where none is given, a column may
+    /// be as short as its longest word
+    public var minimumColumnLength: CGFloat?
+
     /// How far the text of a cell is set in from either end of it, in ems
     public var cellPadding: CGFloat
 
@@ -171,6 +178,7 @@ public struct STTableStyle: Hashable {
     public init(
         columns: [STTableColumn] = [],
         fillsWidth: Bool = false,
+        minimumColumnLength: CGFloat? = nil,
         cellPadding: CGFloat = 0.5,
         cellPaddingBefore: Int = 0,
         cellPaddingAfter: Int = 0,
@@ -183,6 +191,7 @@ public struct STTableStyle: Hashable {
     ) {
         self.columns = columns
         self.fillsWidth = fillsWidth
+        self.minimumColumnLength = minimumColumnLength
         self.cellPadding = cellPadding
         self.cellPaddingBefore = cellPaddingBefore
         self.cellPaddingAfter = cellPaddingAfter
@@ -209,6 +218,10 @@ public struct STTableStyle: Hashable {
 
 /// A table, where it was laid out
 public struct STTableBox {
+    /// Which table of the document it is, counting from 0 in the order they
+    /// come, the tables in boxes and in the cells of other tables among them
+    public var tableIndex: Int
+
     /// Where it is drawn
     public var rect: CGRect
 
@@ -239,6 +252,19 @@ public struct STTableCellBox {
 
     /// The colour it is filled with, where it was given one of its own
     public var backgroundColor: STColor?
+}
+
+/// A tap on a table: which table it is, where it is drawn, and the cell
+/// the tap fell in, where it fell in one rather than on a border
+public struct STTableTap {
+    /// Which table of the document it is (`STTableBox.tableIndex`)
+    public var tableIndex: Int
+
+    /// The table as it was laid out
+    public var box: STTableBox
+
+    /// The cell tapped
+    public var cell: STTableCellBox?
 }
 
 //--------------------------------------------------------------//

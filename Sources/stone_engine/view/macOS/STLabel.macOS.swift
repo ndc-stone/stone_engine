@@ -186,6 +186,61 @@ open class STLabel: NSView {
         STDecorations.drawHighlight(context.rects(of: link), color: linkHighlightColor.cgColor, in: cgContext)
     }
 
+    /// What is done with a table that is tapped away from the links in it.
+    ///
+    /// Tables answer to nothing until this is set: a touch on one goes to
+    /// whatever is behind the label, as a touch on any other text does. Nor
+    /// do they in a label that text is being edited in. A link in a table
+    /// is still followed as a link, where links answer
+    open var tableAction: ((STTableTap) -> Void)? {
+        didSet {
+            if tableAction == nil { finishTrackingTable(follow: false) }
+        }
+    }
+
+    /// The colour laid over a table while it is being pressed
+    open var tableHighlightColor: NSColor = NSColor.systemGray.withAlphaComponent(0.15)
+
+    /// The table a touch began on, and the one being pressed, which is that
+    /// table while the finger stays on it and nothing once it has left
+    private var trackingTable: STTableTap?
+    private var pressedTable: STTableTap? {
+        didSet {
+            guard oldValue?.tableIndex != pressedTable?.tableIndex else { return }
+            needsDisplay = true
+        }
+    }
+
+    /// The table a touch at a point is on, where tables answer to anything
+    private func actionableTable(at point: CGPoint) -> STTableTap? {
+        guard tableAction != nil, textInput == nil else { return nil }
+        return context.table(at: point)
+    }
+
+    /// Whether a point is still on the table being tapped, a little way off
+    /// it counting as well
+    private func isOnTrackingTable(_ point: CGPoint) -> Bool {
+        guard let table = trackingTable else { return false }
+        let tolerance = linkHitTolerance * 2
+        return table.box.rect.insetBy(dx: -tolerance, dy: -tolerance).contains(point)
+    }
+
+    /// Tells of the table being pressed, where it is still being pressed
+    private func finishTrackingTable(follow: Bool) {
+        let table = pressedTable
+        trackingTable = nil
+        pressedTable = nil
+        if follow, let table = table {
+            tableAction?(table)
+        }
+    }
+
+    /// Lays the highlight over the table being pressed
+    private func drawPressedTable(in cgContext: CGContext?) {
+        guard let cgContext = cgContext, let table = pressedTable else { return }
+        STDecorations.drawHighlight([table.box.rect], color: tableHighlightColor.cgColor, in: cgContext)
+    }
+
     open override func mouseDown(with event: NSEvent) {
         // On a link, it is followed
         let point = convert(event.locationInWindow, from: nil)
@@ -194,10 +249,20 @@ open class STLabel: NSView {
             pressedLink = link
             return
         }
+        // Elsewhere on a table, it is told of
+        if let table = actionableTable(at: point) {
+            trackingTable = table
+            pressedTable = table
+            return
+        }
         super.mouseDown(with: event)
     }
 
     open override func mouseDragged(with event: NSEvent) {
+        if let table = trackingTable {
+            pressedTable = isOnTrackingTable(convert(event.locationInWindow, from: nil)) ? table : nil
+            return
+        }
         guard let link = trackingLink else {
             super.mouseDragged(with: event)
             return
@@ -206,6 +271,10 @@ open class STLabel: NSView {
     }
 
     open override func mouseUp(with event: NSEvent) {
+        if trackingTable != nil {
+            finishTrackingTable(follow: true)
+            return
+        }
         guard trackingLink != nil else {
             super.mouseUp(with: event)
             return
@@ -213,10 +282,12 @@ open class STLabel: NSView {
         finishTrackingLink(follow: true)
     }
 
-    /// A link is followed with the click that brings the window forward
+    /// A link is followed, and a table told of, with the click that brings
+    /// the window forward
     open override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
         guard let event = event else { return super.acceptsFirstMouse(for: event) }
-        return actionableLink(at: convert(event.locationInWindow, from: nil)) != nil
+        let point = convert(event.locationInWindow, from: nil)
+        return actionableLink(at: point) != nil || actionableTable(at: point) != nil
             || super.acceptsFirstMouse(for: event)
     }
 
@@ -1381,6 +1452,7 @@ open class STLabel: NSView {
             decorations.drawBackgrounds(in: cgContext, dirtyRect: decorationRect, isShown: isShown)
         }
         drawPressedLink(in: pressedLink == nil ? nil : NSGraphicsContext.current?.cgContext)
+        drawPressedTable(in: pressedTable == nil ? nil : NSGraphicsContext.current?.cgContext)
         drawSelectedArea(dirtyRect, runRange: runRange)
         drawMarkedArea(dirtyRect, runRange: runRange)
         drawGlyphs(dirtyRect, runRange: runRange)

@@ -61,6 +61,10 @@ data class StoneStyle(
     @ColorInt val backgroundColor: Int? = null,
     val lineDecoration: StoneLineDecoration? = null,
     val emphasisMark: StoneEmphasisMark? = null,
+    /** The face the characters are set in, by its PostScript name. A character it has no glyph for keeps its own */
+    val fontName: String? = null,
+    /** A face for each script, by PostScript name: the script's face where it has one here, fontName where not */
+    val fontNames: Map<StoneScript, String>? = null,
 )
 
 enum class StoneVerticalPosition { NORMAL, SUPERSCRIPT, SUBSCRIPT }
@@ -137,6 +141,8 @@ data class StoneTableColumn(val width: StoneColumnWidth = StoneColumnWidth.Auto,
 data class StoneTableStyle(
     val columns: List<StoneTableColumn> = emptyList(),
     val fillsWidth: Boolean = false,
+    /** Ems a column is long at the least, where a line of its cells is; null for no least */
+    val minimumColumnLength: kotlin.Float? = null,
     val cellPadding: kotlin.Float = 0.5f,
     val cellPaddingBefore: Int = 0,
     val cellPaddingAfter: Int = 0,
@@ -376,7 +382,8 @@ private fun StringBuilder.appendBlock(block: StoneBlock) {
                     }
                 },
                 "columnAligns" to s.columns.map { it.textAlign?.ordinal ?: -1 },
-                "fillsWidth" to s.fillsWidth, "cellPadding" to s.cellPadding,
+                "fillsWidth" to s.fillsWidth, "minimumColumnLength" to s.minimumColumnLength,
+                "cellPadding" to s.cellPadding,
                 "cellPaddingBefore" to s.cellPaddingBefore, "cellPaddingAfter" to s.cellPaddingAfter,
                 "spaceBefore" to s.spaceBefore, "spaceAfter" to s.spaceAfter,
                 "border" to s.borderColor, "noBorder" to !s.hasBorder, "borderWidth" to s.borderWidth,
@@ -410,6 +417,9 @@ private fun StringBuilder.appendInline(inline: StoneInline) {
                 "color" to s.color, "bold" to s.isBold, "scale" to s.fontScale,
                 "position" to s.verticalPosition?.ordinal, "background" to s.backgroundColor,
                 "line" to s.lineDecoration?.ordinal, "mark" to s.emphasisMark?.ordinal,
+                "font" to s.fontName,
+                "fontLatin" to s.fontNames?.get(StoneScript.LATIN),
+                "fontJapanese" to s.fontNames?.get(StoneScript.JAPANESE),
             )
             append(",\"in\":")
             appendInlines(inline.inlines)

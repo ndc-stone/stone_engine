@@ -66,6 +66,59 @@ final class STVerticalSubstitutionTests: XCTestCase {
             "登録されていないフォントが、別のフォントの表を引いている"
         )
     }
+
+    /// 複数のスレッドから同時に引いても、1つずつ引いたときと同じ答えが返ること。
+    ///
+    /// 差し替え表とGSUBの表はプロセスで1つを共有する。ロックが無いと、
+    /// 表を作っている途中のものを別のスレッドが読み、フォントを切り替えた
+    /// ときに解放されたGSUBの表を読んで、違う字形を返したり落ちたりする。
+    func testConcurrentLookupsMatchSerial() throws {
+        let fontNames = ["HiraginoSans-W3", "HiraginoSans-W6", "HiraMinProN-W3", "HiraMinProN-W6", "HiraMaruProN-W4"]
+            .filter { CTFontCopyPostScriptName(CTFontCreateWithName($0 as CFString, 17, nil)) as String == $0 }
+        guard fontNames.count >= 2 else { throw XCTSkip("日本語フォントが2つ以上見つからない") }
+        let glyphs = (0 ..< 4000).map { STGlyph($0) }
+
+        // 表の無い状態から、フォントを入れ替えながら同時に引く
+        STTextSubstitutionGlyph.removeAllTables()
+        let jobs = fontNames.count * 8
+        var concurrent = [[STGlyph]](repeating: [], count: jobs)
+        concurrent.withUnsafeMutableBufferPointer { results in
+            nonisolated(unsafe) let results = results
+            DispatchQueue.concurrentPerform(iterations: jobs) { job in
+                let fontName = fontNames[job % fontNames.count]
+                // ジョブごとに順番をずらし、同じグリフを同時に引かせる
+                let offset = (job / fontNames.count) * 97
+                var answers = [STGlyph](repeating: 0, count: glyphs.count)
+                if job % 2 == 0 {
+                    // 1つずつ引く
+                    for k in 0 ..< glyphs.count {
+                        let index = (k + offset) % glyphs.count
+                        answers[index] = STTextVerticalSubstitutionGlyphWithGlyph(fontName: fontName, glyph: glyphs[index])
+                    }
+                } else {
+                    // パーサーと同じく、まとめて差し替える。字形の無いグリフは0にする
+                    for start in stride(from: 0, to: glyphs.count, by: 50) {
+                        let indices = Array(start ..< min(start + 50, glyphs.count)).map { ($0 + offset) % glyphs.count }
+                        var run = glyphs
+                        STTextSubstitutionGlyph.substituteVerticalGlyphs(fontName: fontName, glyphs: &run, at: indices)
+                        for index in indices { answers[index] = run[index] == glyphs[index] ? 0 : run[index] }
+                    }
+                }
+                results[job] = answers
+            }
+        }
+
+        // 表の無い状態から、1つずつ引く
+        STTextSubstitutionGlyph.removeAllTables()
+        let serial = fontNames.map { fontName in
+            glyphs.map { STTextVerticalSubstitutionGlyphWithGlyph(fontName: fontName, glyph: $0) }
+        }
+
+        XCTAssertTrue(serial.contains { $0.contains { $0 != 0 } }, "前提が崩れている。縦組みの字形が1つも引けない")
+        for job in 0 ..< jobs {
+            XCTAssertEqual(concurrent[job], serial[job % fontNames.count], "\(fontNames[job % fontNames.count])の答えが、同時に引いたときだけ違う")
+        }
+    }
 }
 
 #endif // canImport(CoreText)
