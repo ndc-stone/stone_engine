@@ -170,6 +170,35 @@ public func stone_set_options(_ handle: Int32, _ align: Int32, _ isFixedWidth: I
     label.needsToParse = true
 }
 
+/// Where the lines stand in the room there is: an STTextAlign (0 leading,
+/// 1 center, 2 trailing, 3 justify)
+@_expose(wasm, "stone_set_align")
+@_cdecl("stone_set_align")
+public func stone_set_align(_ handle: Int32, _ align: Int32) {
+    guard let label = label(handle) else { return }
+    label.context.textAlign = STTextAlign(rawValue: Int(align)) ?? .leading
+    label.needsToParse = true
+}
+
+/// The faces one kind of writing is set in, most preferred first, by their
+/// PostScript names, one to a line. `script` is an STScript: 0 Latin,
+/// 1 Japanese, 2 emoji. The faces the engine picks itself stay behind them,
+/// and a name no font handed over carries is passed over
+@_expose(wasm, "stone_set_font_names")
+@_cdecl("stone_set_font_names")
+public func stone_set_font_names(_ handle: Int32, _ script: Int32, _ names: UnsafeRawPointer?, _ length: Int32) {
+    guard let label = label(handle), let script = STScript(rawValue: Int(script)) else { return }
+    let defaults = STFontManager.defaultFontNames(script: script)
+    let given = string(names, length).split(separator: "\n").map(String.init).filter { !defaults.contains($0) }
+    let fontNames = given + defaults
+
+    // The measured glyphs go with the faces, so not where nothing changes
+    let fontManager = label.context.fontManager
+    guard fontNames != fontManager.fontNames(script: script) else { return }
+    fontManager.setFontNames(fontNames, script: script)
+    label.needsToParse = true
+}
+
 /// Lays the text out in the size given: the size it came to, as JSON
 @_expose(wasm, "stone_layout")
 @_cdecl("stone_layout")
@@ -185,6 +214,9 @@ public func stone_layout(_ handle: Int32, _ width: Float, _ height: Float) -> In
 ///             colour as rgba(), size, bold width, [glyphs], [x, y, …]]
 ///     fills  [x, y, w, h, layer (0 boxes, 1 under the glyphs, 2 over), colour]
 ///     marks  [x, y, w, h, kind, colour]
+///     foreign  [character, x, y, w, h] for each no font handed over has a
+///            glyph for, an emoji say: room is left for it, and it is for the
+///            page to draw
 ///     micros how long the engine took
 @_expose(wasm, "stone_display_list")
 @_cdecl("stone_display_list")
@@ -216,6 +248,13 @@ public func stone_display_list(_ handle: Int32) -> Int32 {
     }
     json += "],\"marks\":["
     json += list.marks.map { "[\(rect($0.rect)),\($0.mark.rawValue),\"\(css($0.color))\"]" }.joined(separator: ",")
+    json += "],\"foreign\":["
+    first = true
+    for (index, run) in label.context.runs.enumerated() where run.glyph == 0 && !run.isNewline && !run.isHidden {
+        if !first { json += "," }
+        first = false
+        json += "[\(quoted(label.context.runChars[index])),\(rect(run.frame))]"
+    }
     let took = start.duration(to: .now).components
     let micros = Double(took.seconds) * 1_000_000 + Double(took.attoseconds) / 1_000_000_000_000
     json += "],\"micros\":\(n(CGFloat(micros)))}"
@@ -303,6 +342,20 @@ private func n(_ value: CGFloat) -> String {
     let hundredths = (value * 100).rounded()
     if hundredths.truncatingRemainder(dividingBy: 100) == 0 { return String(Int(hundredths / 100)) }
     return String(Double(hundredths) / 100)
+}
+
+/// A character as a JSON string
+private func quoted(_ character: Character) -> String {
+    var quoted = "\""
+    for scalar in character.unicodeScalars {
+        switch scalar {
+        case "\"": quoted += "\\\""
+        case "\\": quoted += "\\\\"
+        case _ where scalar.value < 0x20: quoted += " "
+        default: quoted.unicodeScalars.append(scalar)
+        }
+    }
+    return quoted + "\""
 }
 
 private func rect(_ rect: CGRect) -> String {

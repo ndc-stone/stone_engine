@@ -85,4 +85,4 @@ jobs:
         env:
           TOOLCHAIN: /usr/bin
       - name: Run tests
-        run: node --test web/test/document.test.mjs
+        run: node --test web/test/document.test.mjs web/test/label.test.mjs
