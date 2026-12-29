@@ -37,9 +37,11 @@ test('and so down the page', () => {
 })
 
 test('the letters are set in the face asked for', () => {
+  // Android's Noto and the one Linux packages spell its name differently; the
+  // one not handed over is passed over
   const files = (faces) => set('Aあ', { faces }).runs.map((run) => run[0])
   assert.deepEqual(files(), ['Roboto-Regular.ttf', 'NotoSansCJK-Regular.ttc'])
-  assert.deepEqual([...new Set(files({ 0: ['NotoSansCJKJP-Regular'] }))], ['NotoSansCJK-Regular.ttc'])
+  assert.deepEqual([...new Set(files({ 0: ['NotoSansCJKJP-Regular', 'NotoSansCJKjp-Regular'] }))], ['NotoSansCJK-Regular.ttc'])
 })
 
 test('a face nobody handed over is passed over', () => {
