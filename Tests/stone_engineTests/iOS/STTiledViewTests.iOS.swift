@@ -212,10 +212,9 @@ final class STTiledViewTests: STLabelRenderTestCase {
     }
 
     /// 描き直しを頼むと、見えている範囲にすぐ上かけが出て、タイルが描き終わると外れること。
-    func testOverlayCoversVisiblePartUntilTilesAreDrawn() throws {
-        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-        let window = UIWindow(windowScene: scene)
-        window.frame = CGRect(x: 0, y: 0, width: 300, height: 300)
+    func testOverlayCoversVisiblePartUntilTilesAreDrawn() {
+        // アプリを持たないテストの実行ではシーンが無いので、シーンに属さないウィンドウに置く
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 300, height: 300))
         let scrollView = UIScrollView(frame: window.bounds)
         window.addSubview(scrollView)
         window.isHidden = false
@@ -233,12 +232,25 @@ final class STTiledViewTests: STLabelRenderTestCase {
         XCTAssertFalse(label.overlayView.isHidden, "上かけが出ていない")
         XCTAssertEqual(label.overlayView.frame, CGRect(x: 0, y: 200, width: 300, height: 300), "上かけが見えている範囲を覆っていない")
 
-        // タイルが描き終わるのを待つ
-        let deadline = Date().addingTimeInterval(5)
-        while !label.overlayView.isHidden && Date() < deadline {
-            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
-        }
+        // 半分だけでは外れず、残りも描くと外れる
+        drawTile(CGRect(x: 0, y: 200, width: 300, height: 150), of: label)
+        XCTAssertFalse(label.overlayView.isHidden, "タイルが描き終わる前に上かけが外れた")
+        drawTile(CGRect(x: 0, y: 350, width: 300, height: 150), of: label)
         XCTAssertTrue(label.overlayView.isHidden, "タイルが描き終わっても上かけが外れない")
+    }
+
+    /// タイルを 1 枚描き、描いたことが伝わるまで待つ。
+    ///
+    /// シーンに属さないウィンドウは画面に出ないので、システムはタイルを描きに来ない。
+    private func drawTile(_ rect: CGRect, of label: STLabel) {
+        _ = UIGraphicsImageRenderer(bounds: rect).image { _ in
+            label.tiledContentView.draw(rect)
+        }
+
+        // 描いたことはメインキューで伝わる。後から積んだものが呼ばれれば、もう伝わっている
+        let told = expectation(description: "タイルを描いたことが伝わる")
+        DispatchQueue.main.async { told.fulfill() }
+        wait(for: [told], timeout: 5)
     }
 
     /// 上かけに描くものが、ラベルに直接描いたものと同じであること。

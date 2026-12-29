@@ -92,7 +92,10 @@ final class STOpenTypeFontBackendTests: XCTestCase {
     }
 
     func testFallbackFaces() throws {
+        // iOS has no Arial Unicode, and passes over it
+        #if os(macOS)
         try assertSameGlyphsAndMetrics(fontName: "ArialUnicodeMS", size: 17, comparesBounds: true)
+        #endif
         try assertSameGlyphsAndMetrics(fontName: "Menlo-Regular", size: 17, comparesBounds: true)
     }
 
