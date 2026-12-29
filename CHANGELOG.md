@@ -1,5 +1,21 @@
 # 変更履歴
 
+## 0.8.8
+
+iOS・macOS・Androidの組み方は変わらない。
+
+### 追加
+
+- エンジンをWebAssemblyでビルドし、ブラウザで動かせるようにした（`web`）。`web/build.sh`でビルドする。必要なツールチェーンとSDKはその先頭に書いてある
+  - ブラウザにはシステムの書体が無いので、書体のファイルをページから渡す（`stone_register_font`）。文字はグリフの輪郭でcanvasに描く
+  - ラベル（`stone_create`）は、本文をまとめて組む。行の寄せ（`stone_set_align`）と、文字種ごとの書体（`stone_set_font_names`）を指定できる
+  - 文書（`web/src/document.js`の`StoneDocument`）は、本文を段落ごとに組み、変わった段落だけを組み直す
+  - 編集ビュー（`web/src/text-view.js`の`StoneTextView`）は、入力と変換、カーソルの移動、選択、取り消し、スクロールを持つ
+  - 絵文字など、渡した書体に無い文字は場所だけを空け、文字と枠を返す。描くのはページ
+- グリフの輪郭を読めるようにした。`STFontFiles.register(_:path:)`で書体のデータを渡し、`STFontFiles.outline(of:path:index:)`で`STGlyphOutline`を得る。`svgPathData`で、SVGのパスにできる
+  - TrueType（glyf）とCFF・CFF2の書体を読む。バリアブルフォントは、既定の太さの輪郭になる
+- `STContext`に`blockShift`と`emAscent`を加えた。行を寄せるために全体をずらした量と、行の文字の枠を測る基準のアセントを返す
+
 ## 0.8.7
 
 ### 追加
