@@ -1694,6 +1694,8 @@ public class STLayout {
 
         // Keep the lines
         context.lineBoxes = lineBoxes
+        context.blockShift = blockShift
+        context.emAscent = emAscent
 
         // Notify it
         #if canImport(Darwin)

@@ -14,19 +14,39 @@ import FoundationEssentials
 import Darwin
 #elseif canImport(Glibc)
 import Glibc
+#elseif canImport(WASILibc)
+import WASILibc
 #elseif canImport(Android)
 import Android
 #endif
 
 /// A font file, mapped into memory rather than read: a CJK face runs to
-/// tens of megabytes, of which a text touches a few pages
+/// tens of megabytes, of which a text touches a few pages.
+///
+/// Where there are no files to map — in a browser — the fonts are handed
+/// over as bytes (`register(_:path:)`) and kept, each under a path of its
+/// own, for as long as the process runs
 final class STFontFile {
     let path: String
     let bytes: STFontBytes
     private let length: Int
 
+    /// Whether the bytes are mapped from the file, and are to be unmapped
+    private let isMapped: Bool
+
     /// The file at the path given, or nil where it cannot be opened
     init?(path: String) {
+        if let registered = Self.registered[path] {
+            self.path = path
+            self.length = registered.count
+            self.bytes = STFontBytes(base: UnsafeRawPointer(registered.baseAddress!), count: registered.count)
+            self.isMapped = false
+            return
+        }
+
+        #if os(WASI)
+        return nil
+        #else
         let fd = open(path, O_RDONLY)
         guard fd >= 0 else { return nil }
         defer { close(fd) }
@@ -43,10 +63,39 @@ final class STFontFile {
         self.path = path
         self.length = length
         self.bytes = STFontBytes(base: UnsafeRawPointer(address), count: length)
+        self.isMapped = true
+        #endif
     }
 
     deinit {
-        munmap(UnsafeMutableRawPointer(mutating: bytes.base), length)
+        #if !os(WASI)
+        if isMapped {
+            munmap(UnsafeMutableRawPointer(mutating: bytes.base), length)
+        }
+        #endif
+    }
+
+    //--------------------------------------------------------------//
+    // MARK: - Fonts handed over as bytes
+    //--------------------------------------------------------------//
+
+    /// The fonts handed over, by the path each was given under. Never let go:
+    /// the faces read from them point into them
+    private static var registered = [String: UnsafeMutableRawBufferPointer]()
+
+    /// The paths of the fonts handed over, in the order they were
+    static private(set) var registeredPaths = [String]()
+
+    /// Keeps a copy of a font's bytes, to be opened by the path given as a
+    /// file would be. False where the bytes are no font, or the path is taken
+    @discardableResult
+    static func register(_ bytes: UnsafeRawBufferPointer, path: String) -> Bool {
+        guard registered[path] == nil, bytes.count > 12 else { return false }
+        let copy = UnsafeMutableRawBufferPointer.allocate(byteCount: bytes.count, alignment: 8)
+        copy.copyMemory(from: bytes)
+        registered[path] = copy
+        registeredPaths.append(path)
+        return true
     }
 
     /// Where each face of the file starts: one for a font, as many as it holds

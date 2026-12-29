@@ -45,8 +45,8 @@ final class STFontFace {
     let ascender: CGFloat
     let descender: CGFloat
 
-    private var bytes: STFontBytes { file.bytes }
-    private let tables: [UInt32: Range<Int>]
+    var bytes: STFontBytes { file.bytes }
+    let tables: [UInt32: Range<Int>]
 
     // cmap
     private let cmapOffset: Int
@@ -69,6 +69,9 @@ final class STFontFace {
     /// Glyphs already looked up, by scalar. The cmap is searched once for
     /// each character a text uses
     private var glyphCache = [UInt32: STGlyph]()
+
+    /// What the outlines of CFF are read from, read when first asked for
+    lazy var cffTables: STCFFTables? = (tables[Tag.cff] ?? tables[Tag.cff2]).flatMap { STCFFTables(bytes: bytes, table: $0) }
 
     // Ligatures, read when first asked for
     private var ligatureLookups: [Int]?
@@ -304,7 +307,7 @@ final class STFontFace {
         return false
     }
 
-    private func glyfEntry(_ glyph: STGlyph) -> Range<Int>? {
+    func glyfEntry(_ glyph: STGlyph) -> Range<Int>? {
         guard let loca = locaOffset, let glyf = glyfOffset, Int(glyph) < glyphCount else { return nil }
         let index = Int(glyph)
         let start: Int

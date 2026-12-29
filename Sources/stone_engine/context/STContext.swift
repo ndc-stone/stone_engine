@@ -189,6 +189,15 @@ open class STContext {
     public var renderSize: CGSize = .zero
     public var renderedSize: CGSize = .zero
     
+    /// How far the lines were moved across, from where the first of them would
+    /// begin at 0, to stand where they were asked to. The first line's
+    /// baseline is at 0 before it for text set across the page, and the left
+    /// of its em box for text set down it
+    public internal(set) var blockShift: CGFloat = 0
+
+    /// The ascent the lines' em boxes are measured from
+    public internal(set) var emAscent: CGFloat = 0
+
     // Incremented every layout, to know whether runs have changed
     public var layoutVersion: Int = 0
 

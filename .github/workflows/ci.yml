@@ -59,3 +59,30 @@ jobs:
           -scheme '${{ matrix.scheme }}'
           -destination '${{ matrix.destination }}'
           CODE_SIGNING_ALLOWED=NO
+
+  web:
+    name: WebAssembly build
+    runs-on: ubuntu-24.04
+    container: swift:6.4.3-noble
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Install what the build and its tests need
+        run: |
+          apt-get update
+          apt-get install -y fonts-noto-cjk
+          command -v llvm-objcopy || apt-get install -y llvm
+          cp /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc web/demo/fonts/
+          # The checksum is swift.org's (/api/v1/install/releases.json)
+          swift sdk install \
+            https://download.swift.org/swift-6.4.3-release/wasm-sdk/swift-6.4.3-RELEASE/swift-6.4.3-RELEASE_wasm.artifactbundle.tar.gz \
+            --checksum 5f24408dc9737ce4cb23b7e3ed4306cabfa02cc02f22ab260b14579b955d4b12
+      - name: Build
+        run: bash web/build.sh
+        env:
+          TOOLCHAIN: /usr/bin
+      - name: Run tests
+        run: node --test web/test/document.test.mjs web/test/label.test.mjs

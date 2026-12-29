@@ -1,0 +1,4 @@
+.build/
+demo/stone_engine.wasm
+# The fonts are fetched from a device or downloaded, not kept here
+demo/fonts/
